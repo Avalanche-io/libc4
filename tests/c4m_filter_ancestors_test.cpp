@@ -99,6 +99,14 @@ TEST_CASE("A directory selected alone is kept empty", "[c4m][filter]") {
     CHECK(deep.id == c4::ID::Identify(std::string_view("")));
     // Both changed by one call: one time.
     CHECK(deep.timestamp == at(r, "sub/").timestamp);
+    // sub/ is derived from deep/'s final line (deepest first), not the
+    // source's.
+    Manifest listing;
+    Entry d = deep;
+    d.depth = 0;
+    listing.AddEntry(d);
+    CHECK(at(r, "sub/").id == listing.ComputeC4ID());
+    CHECK(at(r, "sub/").size == deep.size + static_cast<int64_t>(d.Canonical().size()) + 1);
 }
 
 TEST_CASE("A root file, and a deep one", "[c4m][filter]") {
