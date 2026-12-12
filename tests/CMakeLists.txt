@@ -173,3 +173,10 @@ target_link_libraries(c4m_chain_base_vector_test PRIVATE c4 Catch2::Catch2WithMa
 target_compile_definitions(c4m_chain_base_vector_test PRIVATE
     C4M_CHAIN_BASE_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata/chain-base-vector")
 catch_discover_tests(c4m_chain_base_vector_test)
+
+# FilterByPath and FilterByPrefix keep every directory above a match (S44).
+add_executable(c4m_filter_ancestors_test c4m_filter_ancestors_test.cpp)
+target_link_libraries(c4m_filter_ancestors_test PRIVATE c4 Catch2::Catch2WithMain)
+target_compile_definitions(c4m_filter_ancestors_test PRIVATE
+    C4M_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata")
+catch_discover_tests(c4m_filter_ancestors_test)
