@@ -164,3 +164,12 @@ if(C4_CORE_BIN)
     target_compile_definitions(c4m_core_chain_test PRIVATE C4M_CORE_BIN="${C4_CORE_BIN}")
 endif()
 catch_discover_tests(c4m_core_chain_test)
+
+# Cross-implementation chain-base vector (a chain over an external base). A
+# plain parser gives one section with its base named and refuses two or
+# more, naming the base.
+add_executable(c4m_chain_base_vector_test c4m_chain_base_vector_test.cpp)
+target_link_libraries(c4m_chain_base_vector_test PRIVATE c4 Catch2::Catch2WithMain)
+target_compile_definitions(c4m_chain_base_vector_test PRIVATE
+    C4M_CHAIN_BASE_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata/chain-base-vector")
+catch_discover_tests(c4m_chain_base_vector_test)
