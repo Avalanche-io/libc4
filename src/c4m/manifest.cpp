@@ -6,6 +6,7 @@
 #include "range_data.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <functional>
 #include <sstream>
 #include <stdexcept>
@@ -523,13 +524,117 @@ void Manifest::Validate() const {
 // Filtering
 // ====================================================================
 
+// keepWithAncestors returns the entries of the filesystem holding exactly
+// the entries keep selects (given each entry's full path, a directory's
+// ending in "/") and every directory above one, each the source's line:
+//
+//   - a file, link or range keeps its line as stated, nulls included;
+//   - a directory keeps its mode; its size and C4 ID are derived from what
+//     the result holds, never copied. Its C4 ID is that of its listing (no
+//     directory in the result is carried by reference), so a directory
+//     left with nothing is size 0 with the empty listing's C4 ID;
+//   - a directory whose derived C4 ID equals the source's for it is
+//     unchanged and keeps its stated time, a null one included; any other
+//     takes the time of the call, read once, in whole seconds. No time is
+//     derived from contents.
+//
+// It is the rule of the Go reference's filters and c4 intersect. Through
+// 1.0.26 the filters kept only the selected entries, at their depths, with
+// none of the directories above them, so the encoded c4m read back at
+// other paths: under a file, under no directory, or under another one.
+static std::vector<Entry> keepWithAncestors(
+    const std::vector<Entry> &entries,
+    const std::function<bool(const std::string &, const Entry &)> &keep)
+{
+    std::vector<std::string> paths(entries.size());
+    std::unordered_set<std::string> present;
+    std::vector<std::string> stack;
+    for (size_t i = 0; i < entries.size(); i++) {
+        const Entry &e = entries[i];
+        while (static_cast<int>(stack.size()) > e.depth)
+            stack.pop_back();
+        std::string p;
+        for (const auto &s : stack)
+            p += s;
+        p += e.name;
+        paths[i] = p;
+        if (e.IsDir())
+            stack.push_back(e.name);
+        if (!keep(p, e))
+            continue;
+        for (std::string q = p; !q.empty() && present.count(q) == 0;) {
+            present.insert(q);
+            std::string t = q;
+            if (!t.empty() && t.back() == '/')
+                t.pop_back();
+            auto cut = t.rfind('/');
+            q = cut == std::string::npos ? std::string() : t.substr(0, cut + 1);
+        }
+    }
+    std::vector<Entry> kept;
+    if (present.empty())
+        return kept;
+    const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    std::vector<size_t> dirs;            // result index of each directory
+    std::vector<const Entry *> stated;   // its line in the source
+    for (size_t i = 0; i < entries.size(); i++) {
+        if (present.count(paths[i]) == 0)
+            continue;
+        if (entries[i].IsDir()) {
+            dirs.push_back(kept.size());
+            stated.push_back(&entries[i]);
+        }
+        kept.push_back(entries[i]);
+    }
+    // Deepest first, so each listing is read with its children's final
+    // lines; a directory's time doesn't enter its own C4 ID, only its
+    // parent's, so it is set once its C4 ID is known.
+    std::vector<size_t> order(dirs.size());
+    for (size_t k = 0; k < order.size(); k++)
+        order[k] = k;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        return kept[dirs[a]].depth > kept[dirs[b]].depth;
+    });
+    for (size_t k : order) {
+        size_t i = dirs[k];
+        Entry &dir = kept[i];
+        Manifest listing;
+        int64_t size = 0;
+        bool null_size = false;
+        std::vector<size_t> kids;
+        for (size_t j = i + 1; j < kept.size(); j++) {
+            if (kept[j].depth <= dir.depth)
+                break;
+            if (kept[j].depth == dir.depth + 1)
+                kids.push_back(j);
+        }
+        for (size_t j : kids) {
+            Entry child = kept[j];
+            child.depth = 0;
+            listing.AddEntry(child);
+            if (kept[j].size < 0)
+                null_size = true;
+            else
+                size += kept[j].size;
+        }
+        if (!null_size) {
+            for (size_t j : kids)
+                size += static_cast<int64_t>(kept[j].Canonical().size()) + 1; // +1 for '\n'
+        }
+        dir.id = listing.ComputeC4ID();
+        dir.size = null_size ? -1 : size;
+        if (dir.id != stated[k]->id)
+            dir.timestamp = now;
+    }
+    return kept;
+}
+
 Manifest Manifest::FilterByPath(const std::string &pattern) const {
     Manifest result;
     result.version_ = version_;
-    for (const auto &entry : entries_) {
-        if (globMatch(pattern, entry.name))
-            result.entries_.push_back(entry);
-    }
+    result.entries_ = keepWithAncestors(entries_, [&](const std::string &, const Entry &e) {
+        return globMatch(pattern, e.name);
+    });
     // The lists of the ranges kept and no other, as Go's FilterByPath (c4
     // #159). Through 2026-11-16 a filtered c4m carried no lists at all.
     detail::keepRangeData(result, {&range_data_});
@@ -539,14 +644,9 @@ Manifest Manifest::FilterByPath(const std::string &pattern) const {
 Manifest Manifest::FilterByPrefix(const std::string &prefix) const {
     Manifest result;
     result.version_ = version_;
-    const auto &idx = ensureIndex();
-    for (const auto &entry : entries_) {
-        auto it = idx.path_of.find(&entry);
-        if (it != idx.path_of.end() &&
-            it->second.compare(0, prefix.size(), prefix) == 0) {
-            result.entries_.push_back(entry);
-        }
-    }
+    result.entries_ = keepWithAncestors(entries_, [&](const std::string &p, const Entry &) {
+        return p.compare(0, prefix.size(), prefix) == 0;
+    });
     // The lists of the ranges kept and no other, as Go's FilterByPrefix.
     detail::keepRangeData(result, {&range_data_});
     return result;

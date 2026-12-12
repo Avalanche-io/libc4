@@ -1394,8 +1394,12 @@ TEST_CASE("C4M: InvalidateIndex forces rebuild", "[c4m][tree]") {
 TEST_CASE("C4M: FilterByPath glob matching", "[c4m][tree]") {
     auto m = makeNestedManifest();
     auto filtered = m.FilterByPath("*.txt");
-    // Matches bare names: file1.txt, file2.txt, readme.txt
-    REQUIRE(filtered.EntryCount() == 3);
+    // Matches bare names: file1.txt, file2.txt, readme.txt, with the
+    // directory above readme.txt kept (through 1.0.26 docs/ was dropped and
+    // readme.txt read back at the root).
+    auto paths = filtered.PathList();
+    std::sort(paths.begin(), paths.end());
+    REQUIRE(paths == std::vector<std::string>{"docs/", "docs/readme.txt", "file1.txt", "file2.txt"});
 }
 
 TEST_CASE("C4M: FilterByPath wildcard", "[c4m][tree]") {

@@ -200,10 +200,16 @@ public:
     // Force the tree index to be rebuilt on next access.
     void InvalidateIndex();
 
-    // Glob-match filter returning a new manifest (matches bare entry names).
+    // The c4m of the filesystem holding exactly the entries whose bare name
+    // matches pattern (a simple glob of * and ?), and every directory above
+    // one: each the source's line, a directory's size and C4 ID derived from
+    // what the result holds, an unchanged directory keeping its time and a
+    // changed one taking the time of the call. Through 1.0.26 the matches
+    // alone, with no directory above them.
     Manifest FilterByPath(const std::string &pattern) const;
 
-    // Prefix filter returning a new manifest (matches full paths).
+    // The same, for the entries whose full path starts with prefix
+    // ("shots/" keeps shots/ and everything under it).
     Manifest FilterByPrefix(const std::string &prefix) const;
 
 private:
