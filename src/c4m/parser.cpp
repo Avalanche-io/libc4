@@ -657,6 +657,16 @@ Manifest Manifest::Parse(std::istream &stream) {
                                      std::to_string(line_num) + "): " + line);
         }
 
+        // A second section over an external base resolves only onto the
+        // base, which the parser doesn't have, so it is refused, naming the
+        // base, as core's Decode refuses it. Through 1.0.26 the sections were
+        // applied to each other without the base's entries, silently.
+        if (patch_mode && !m.Base().IsNil())
+            throw std::runtime_error("c4m: unresolved external base " + m.Base().String() +
+                                     ": more than one section follows it, and they resolve only "
+                                     "onto the base (line " +
+                                     std::to_string(line_num) + ")");
+
         section.push_back(detail::parseEntryFromLine(line, indent_width, line_num));
         first_line = false;
     }
