@@ -82,7 +82,7 @@ TEST_CASE("the merge vector has every case", "[c4m][merge]") {
             cases.push_back(d.path().filename().string());
     std::sort(cases.begin(), cases.end());
     CHECK(cases == std::vector<std::string>{"content", "flat-add", "folder-both-add", "kind-deep",
-                                            "kind-dir-file", "kind-file-dir", "nested"});
+                                            "kind-dir-file", "kind-file-dir", "nested", "null-id", "null-id-swapped"});
 }
 
 TEST_CASE("Merge gives core's merged.c4m and conflicts.txt, byte for byte", "[c4m][merge]") {
@@ -95,6 +95,26 @@ TEST_CASE("Merge gives core's merged.c4m and conflicts.txt, byte for byte", "[c4
                            Manifest::ParseFile(d / "remote.c4m"));
             CHECK(conflictLines(r.conflicts) == slurp(d / "conflicts.txt"));
             CHECK(r.merged.Encode() == slurp(d / "merged.c4m"));
+        }
+    }
+}
+
+// The null-ID cases' entries have a null mode as well as a null C4 ID.
+// libc4 reads a null mode ("-") and a known zero ("----------") as the same
+// mode 0, and Encode writes mode 0 as "----------", where core writes "-";
+// so these two cases' bytes differ from core's for a reason that is not the
+// merge's. They are checked on the conflicts and on the description ID,
+// which libc4 computes from the canonical form ("-") and which equals
+// core's. Every other case is checked byte for byte above.
+TEST_CASE("Merge gives core's conflicts and description ID on the null-ID cases", "[c4m][merge]") {
+    PinnedClock pin;
+    for (const char *name : {"null-id", "null-id-swapped"}) {
+        DYNAMIC_SECTION(name) {
+            auto d = vector_dir / name;
+            auto r = Merge(Manifest(), Manifest::ParseFile(d / "local.c4m"),
+                           Manifest::ParseFile(d / "remote.c4m"));
+            CHECK(conflictLines(r.conflicts) == slurp(d / "conflicts.txt"));
+            CHECK(r.merged.ComputeC4ID() == Manifest::ParseFile(d / "merged.c4m").ComputeC4ID());
         }
     }
 }
