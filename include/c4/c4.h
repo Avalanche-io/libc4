@@ -41,7 +41,7 @@ c4_error_t c4_identify_fd(int fd, c4_id_t *out);
 // Identify file by path: the C4 ID of its bytes, whatever its name or content.
 c4_error_t c4_identify_file(const char *path, c4_id_t *out);
 
-// DEPRECATED since 1.0.27, removed in 1.1. c4m detection heuristic: returns
+// DEPRECATED since 1.0.27, to be removed in a later release. c4m detection heuristic: returns
 // 1 if data looks like it might be c4m. Nothing in libc4 identifies by it.
 int c4_looks_like_c4m(const char *data, size_t len);
 
