@@ -2,7 +2,7 @@
 // A folded sequence's size is the sum of its frames' sizes, and null if any
 // frame's size is null. On the 1.0.x line a null size is "-" (NullSize, -1)
 // alone; a 0 beside a C4 ID is a known 0 (reading it as null, and
-// Entry::SizeIsNull, are c4 #68, 1.1). Ruled 2026-11-13 for c4 #155: "One cannot
+// Entry::SizeIsNull, c4 #68, are not on this line). Ruled 2026-11-13 for c4 #155: "One cannot
 // use size as an expectation if there are nulls present, so we must say
 // nothing." Decided 2026-11-13 by the release lead for every port;
 // reversible.

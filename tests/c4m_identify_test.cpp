@@ -166,7 +166,7 @@ TEST_CASE("byte ID: non-canonical c4m text is identified by its bytes", "[c4m][i
 }
 
 // =============================================================
-// Deprecated since 1.0.27 (removed in 1.1): IdentifyC4mAware and
+// Deprecated since 1.0.27 (to be removed in a later release): IdentifyC4mAware and
 // c4_identify_c4m_aware are the bytes' ID.
 // =============================================================
 

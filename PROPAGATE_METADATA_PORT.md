@@ -1,12 +1,14 @@
 # c4 Go reference release v1.0.13 — port report for libc4
 
 > **Status:** a record of the v1.0.13 port, not a guide to current behaviour.
-> One rule below no longer holds: a null child timestamp does not make its
-> directory's timestamp null. A directory's timestamp is the directory's own
-> modification time (c4 core's `c4m/SPECIFICATION.md`, "Directory
-> Timestamps").
+> **Superseded since 1.0.27 for folder times (noted 2026-12-12):** a
+> directory's timestamp is the directory's own modification time (c4 core's
+> `c4m/SPECIFICATION.md`, "Directory Timestamps"), never derived from its
+> contents. A null child timestamp does not make it null, and a null folder
+> time is never filled from its contents; it stays null (c4 core #226). The
+> timestamp rules below no longer hold.
 
-The Go reference implementation at `~/ws/active/c4/oss/c4` cut v1.0.13 with
+The Go reference implementation (github.com/Avalanche-io/c4) cut v1.0.13 with
 seven changes. Some are algorithmic bugs that almost certainly exist in C
 too; others are API additions you may or may not want to mirror. This
 file is for the libc4 agent's next-run review.
@@ -24,8 +26,8 @@ equivalent) rescanned the full entry slice once per null-sized directory.
 On a 5.14M-entry tree this produced a 16-20 minute hang.
 
 The fix: single-pass depth-stack accumulator. See
-`~/ws/active/c4/oss/c4/c4m/manifest.go` `PropagateMetadata` and
-`~/ws/active/c4/oss/c4/design/scan-memory-and-throughput.md` for the full
+`c4/c4m/manifest.go` `PropagateMetadata` and
+`c4/design/scan-memory-and-throughput.md` for the full
 investigation, the algorithm, the empty-directory edge case (an empty
 dir resolves to Size = 0 with a still-null Timestamp — needs an explicit
 `hadChildren` flag to distinguish "no children seen" from "all children
@@ -113,20 +115,20 @@ bool) checked at the same points the Go code checks `ctx.Done()`.
 
 ## Reference material in the Go repo
 
-- `~/ws/active/c4/oss/c4/CHANGELOG.md` — full v1.0.13 entry
-- `~/ws/active/c4/oss/c4/design/scan-memory-and-throughput.md` — design
+- `c4/CHANGELOG.md` — full v1.0.13 entry
+- `c4/design/scan-memory-and-throughput.md` — design
   doc for the propagation fix, including pre/post benchmarks and the
   verification protocol (byte-for-byte canonical comparison on real
   trees before and after the change)
-- `~/ws/active/c4/oss/c4/c4m/SPECIFICATION.md` — unchanged. The spec
+- `c4/c4m/SPECIFICATION.md` — unchanged. The spec
   always required nil-infectious propagation; the fix brought one
   implementation in line with the spec.
-- `~/ws/active/c4/oss/c4/c4m/manifest.go` — `PropagateMetadata`,
+- `c4/c4m/manifest.go` — `PropagateMetadata`,
   `WriteCanonical`, `sortSiblingsHierarchically`
-- `~/ws/active/c4/oss/c4/scan/generator.go` — `WithProgress`,
+- `c4/scan/generator.go` — `WithProgress`,
   `WithMaxConcurrency`, `WithContext`, `WithEntryStream`,
   `GenerateFromPath`
-- `~/ws/active/c4/oss/c4/ARCHITECTURAL_CATALOG.md` — updated API
+- `c4/ARCHITECTURAL_CATALOG.md` — updated API
   inventory
 
 Delete this file (or convert to `PORT_STATUS.md`) once you've audited

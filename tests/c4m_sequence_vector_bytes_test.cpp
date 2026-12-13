@@ -17,7 +17,7 @@
 // Bytes are compared by SHA-512 from OpenSSL directly, never libc4's own C4
 // ID code. Every vendored .c4m must be named by exactly one row.
 //
-// Three rows state 1.1 rules this line does not have; kLine replaces them
+// Three rows state rules that are not on this line; kLine replaces them
 // with what the Go library on core's release/1.0.27 writes, as
 // testdata/line-1.0.27/README.md records. The vector files themselves are
 // master's, unedited.
@@ -55,7 +55,7 @@ const std::vector<std::string> kVectors = {
     "sequence-size-vector",
 };
 
-// The rows that state 1.1 rules, with what this line writes instead.
+// The rows that state rules not on this line, with what this line writes instead.
 const std::map<std::string, std::string> kLine = {
     // 1.0.x drops an external base line on re-encode (keeping it is c4 #145).
     {"range-data-vector/add.c4m", "`../line-1.0.27/range-data-vector/add.c4m`"},

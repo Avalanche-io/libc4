@@ -45,7 +45,7 @@ c4_error_t c4_identify_file(const char *path, c4_id_t *out);
 // 1 if data looks like it might be c4m. Nothing in libc4 identifies by it.
 int c4_looks_like_c4m(const char *data, size_t len);
 
-// DEPRECATED since 1.0.27, removed in 1.1: the C4 ID of exactly these bytes
+// DEPRECATED since 1.0.27, to be removed in a later release: the C4 ID of exactly these bytes
 // (it is c4_identify). Through 1.0.26 c4m text was re-rendered first, so
 // the ID named other bytes. For a description's ID, parse the c4m and
 // compute its ID with the C++ c4m::Manifest API.

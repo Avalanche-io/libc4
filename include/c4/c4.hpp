@@ -31,7 +31,7 @@ public:
     // Identify a file: the C4 ID of its bytes, whatever its name or content.
     static ID IdentifyFile(const std::filesystem::path &path);
 
-    // Deprecated since 1.0.27, removed in 1.1: the C4 ID of exactly these
+    // Deprecated since 1.0.27, to be removed in a later release: the C4 ID of exactly these
     // bytes (it is Identify). Through 1.0.26 c4m text was re-rendered first.
     // For a description's ID use c4m::Manifest::Parse(data).ComputeC4ID().
     [[deprecated("Since 1.0.27 this is Identify (the bytes' ID); use Identify, or Manifest::Parse(data).ComputeC4ID() for a description")]]
