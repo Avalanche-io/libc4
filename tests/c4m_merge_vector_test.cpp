@@ -82,7 +82,7 @@ TEST_CASE("the merge vector has every case", "[c4m][merge]") {
             cases.push_back(d.path().filename().string());
     std::sort(cases.begin(), cases.end());
     CHECK(cases == std::vector<std::string>{"content", "flat-add", "folder-both-add", "kind-deep",
-                                            "kind-dir-file", "kind-file-dir", "nested", "null-id", "null-id-swapped"});
+                                            "kind-dir-file", "kind-file-dir", "nested", "null-id", "null-id-hardlink", "null-id-swapped"});
 }
 
 TEST_CASE("Merge gives core's merged.c4m and conflicts.txt, byte for byte", "[c4m][merge]") {
@@ -108,7 +108,7 @@ TEST_CASE("Merge gives core's merged.c4m and conflicts.txt, byte for byte", "[c4
 // core's. Every other case is checked byte for byte above.
 TEST_CASE("Merge gives core's conflicts and description ID on the null-ID cases", "[c4m][merge]") {
     PinnedClock pin;
-    for (const char *name : {"null-id", "null-id-swapped"}) {
+    for (const char *name : {"null-id", "null-id-hardlink", "null-id-swapped"}) {
         DYNAMIC_SECTION(name) {
             auto d = vector_dir / name;
             auto r = Merge(Manifest(), Manifest::ParseFile(d / "local.c4m"),
