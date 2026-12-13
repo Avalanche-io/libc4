@@ -25,7 +25,7 @@ This library provides:
 - **Tree IDs** — compute a single ID for a set of IDs
 - **C4M format** — parse and generate `.c4m` files
 - **C4M operations** — diff and merge manifests
-- **Dual API for C4 IDs** — C API (`c4.h`) for maximum portability, C++ API (`c4.hpp`) for ergonomics; the c4m API is C++ only (`c4m.hpp`). `include/c4/c4m.h` declares a C API for c4m files that is not implemented, so nothing can link against it
+- **Dual API for C4 IDs** — C API (`c4.h`) for maximum portability, C++ API (`c4.hpp`) for ergonomics; the c4m API is C++ only (`c4m.hpp`)
 
 ## Building
 

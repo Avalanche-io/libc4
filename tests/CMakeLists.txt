@@ -94,6 +94,17 @@ target_compile_definitions(c4m_safename_vector_test PRIVATE
     C4M_SAFENAME_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata/safename-vector")
 catch_discover_tests(c4m_safename_vector_test)
 
+# Every function an installed C header declares links (tests/c_api_link_test.c
+# takes the address of each), and that file names every one of them.
+add_executable(c_api_link_test c_api_link_test.c)
+target_link_libraries(c_api_link_test PRIVATE c4)
+add_test(NAME c_api_link COMMAND c_api_link_test)
+add_test(NAME c_api_link_covers_every_declaration
+    COMMAND ${CMAKE_COMMAND}
+        -DHEADERS=${PROJECT_SOURCE_DIR}/include/c4
+        -DTEST=${CMAKE_CURRENT_SOURCE_DIR}/c_api_link_test.c
+        -P ${PROJECT_SOURCE_DIR}/tools/check_c_api.cmake)
+
 # The checked-in printable table is what tools/gen_printable.cmake makes
 # from the shared text table.
 add_test(NAME printable_table_generated
