@@ -316,10 +316,16 @@ Manifest Manifest::Copy() const {
 // Canonicalize
 // ====================================================================
 
+// Canonicalize resolves each null directory size from the directory's
+// children, deepest first. A directory's timestamp is never touched: it is
+// the directory's own modification time, never derived from its contents,
+// so a null one stays null (the maintainer, 2026-11-24; c4 core #226).
+// Through 1.0.26 a null directory timestamp was filled with the newest time
+// among its children.
 void Manifest::Canonicalize() {
     for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
         Entry &entry = *it;
-        if (!entry.IsDir() || !entry.HasNullValues())
+        if (!entry.IsDir() || entry.size >= 0)
             continue;
 
         auto dir_idx = static_cast<size_t>(&entry - &entries_[0]);
@@ -362,16 +368,6 @@ void Manifest::Canonicalize() {
                 }
             }
             entry.size = has_null ? -1 : total;
-        }
-
-        if (entry.timestamp == NullTimestamp) {
-            int64_t most_recent = 0;
-            bool has_null = false;
-            for (const Entry *k : kids) {
-                if (k->timestamp == NullTimestamp) { has_null = true; break; }
-                if (k->timestamp > most_recent) most_recent = k->timestamp;
-            }
-            entry.timestamp = has_null ? NullTimestamp : most_recent;
         }
     }
 }

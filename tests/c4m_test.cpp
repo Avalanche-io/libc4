@@ -1302,8 +1302,9 @@ TEST_CASE("C4M: Canonicalize propagates size", "[c4m][tree]") {
 
     // Directory size = sum of children + byte length of canonical c4m content
     REQUIRE(m.Entries()[0].size == expected_size);
-    // Directory timestamp should be most recent child
-    REQUIRE(m.Entries()[0].timestamp == 2000);
+    // A directory's timestamp is its own: a null one stays null, never the
+    // newest child's (core #226). Through 1.0.26 it became 2000 here.
+    REQUIRE(m.Entries()[0].timestamp == c4m::NullTimestamp);
 }
 
 TEST_CASE("C4M: Canonicalize nil-infectious size", "[c4m][tree]") {

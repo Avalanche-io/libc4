@@ -194,7 +194,8 @@ public:
     // Deep copy of the manifest.
     Manifest Copy() const;
 
-    // Propagate metadata from children to parents (sizes, timestamps).
+    // Derive each null directory size from its children. A directory's
+    // timestamp is its own and is never filled from its children's.
     void Canonicalize();
 
     // Force the tree index to be rebuilt on next access.
