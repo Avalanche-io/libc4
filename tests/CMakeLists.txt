@@ -199,3 +199,10 @@ target_link_libraries(c4m_filter_ancestors_test PRIVATE c4 Catch2::Catch2WithMai
 target_compile_definitions(c4m_filter_ancestors_test PRIVATE
     C4M_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata")
 catch_discover_tests(c4m_filter_ancestors_test)
+
+# Merge held byte for byte to the shared merge vector (from c4 core).
+add_executable(c4m_merge_vector_test c4m_merge_vector_test.cpp)
+target_link_libraries(c4m_merge_vector_test PRIVATE c4 Catch2::Catch2WithMain)
+target_compile_definitions(c4m_merge_vector_test PRIVATE
+    C4M_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata")
+catch_discover_tests(c4m_merge_vector_test)
