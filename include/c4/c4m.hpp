@@ -305,6 +305,15 @@ std::vector<PatchSection> DecodePatchChain(std::string_view data);
 Manifest ResolvePatchChain(const std::vector<PatchSection> &sections, int stopAt = 0);
 
 // Merge performs a three-way merge. Returns merged manifest and conflicts.
+// A file both sides changed differently is a conflict: the newer keeps the
+// name, the other is kept as NAME.conflict. A file on one side and a
+// directory of the same name on the other is a conflict on that name, both
+// entries kept as they are, so the result names both, which no directory
+// can hold: resolve every conflict before using it. A file whose C4 ID is
+// null is the same change as another only when their lines are identical.
+// Every directory the merge changes has the size and C4 ID derived from
+// what the result holds and the time of the merge; one it doesn't change,
+// and one carried by reference (no children listed), keep their lines.
 struct MergeResult {
     Manifest merged;
     std::vector<Conflict> conflicts;

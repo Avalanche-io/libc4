@@ -4,10 +4,12 @@
 // Reference: Go implementation at github.com/Avalanche-io/c4/c4m
 
 #include "c4/c4m.hpp"
+#include "derive_dirs.hpp"
 #include "entry_line.hpp"
 #include "range_data.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <map>
 #include <set>
 #include <sstream>
@@ -57,6 +59,11 @@ static bool mergeEqual(const Entry &a, const Entry &b) {
         return a.flow_direction == b.flow_direction && a.flow_target == b.flow_target;
     if (a.IsSymlink() || b.IsSymlink())
         return a.IsSymlink() == b.IsSymlink() && a.target == b.target;
+    // A file whose C4 ID is null names no content, so two such files are
+    // the same change only when their lines are identical: a null is "not
+    // known", never "the same". The Go reference compares C4 IDs alone.
+    if (a.id.IsNil() || b.id.IsNil())
+        return a.Canonical() == b.Canonical();
     return a.id == b.id;
 }
 
@@ -702,6 +709,74 @@ static void addConflict(std::map<std::string, Entry> &merged,
     merged[conflict_path] = *loser;
 }
 
+namespace detail {
+
+static int64_t systemNow() { return static_cast<int64_t>(std::time(nullptr)); }
+
+// The clock Merge reads, once per call, for the time of the directories it
+// changes. Tests set it.
+int64_t (*mergeNow)() = systemNow;
+
+} // namespace detail
+
+// reportKindClashes reports each name the merge holds both as a file (p)
+// and as a directory (p/), one from each side, as a conflict on p, both
+// entries kept as they are. Their paths differ by the trailing slash, so
+// the per-path cases never compare them. Where p already has a conflict it
+// is completed rather than a second one recorded. As the Go reference's
+// reportKindClashes.
+static void reportKindClashes(const std::map<std::string, Entry> &merged,
+                              std::vector<Conflict> &conflicts,
+                              const std::map<std::string, const Entry *> &local_map,
+                              const std::map<std::string, const Entry *> &remote_map)
+{
+    auto has = [](const std::map<std::string, const Entry *> &m, const std::string &p) {
+        return m.find(p) != m.end();
+    };
+    for (const auto &kv : merged) {
+        const std::string &p = kv.first;
+        if (p.empty() || p.back() == '/' || merged.find(p + "/") == merged.end())
+            continue;
+        const std::string d = p + "/";
+        bool lf = has(local_map, p), ld = has(local_map, d);
+        bool rf = has(remote_map, p), rd = has(remote_map, d);
+        const Entry *l = nullptr;
+        const Entry *r = nullptr;
+        if (lf && !ld && rd && !rf) {
+            l = local_map.at(p);
+            r = remote_map.at(d);
+        } else if (ld && !lf && rf && !rd) {
+            l = local_map.at(d);
+            r = remote_map.at(p);
+        } else {
+            continue;
+        }
+        bool recorded = false;
+        for (auto &c : conflicts) {
+            if (c.path != p && c.path != d)
+                continue;
+            c.path = p;
+            if (c.localDeleted) {
+                c.localEntry = *l;
+                c.localDeleted = false;
+            }
+            if (c.remoteDeleted) {
+                c.remoteEntry = *r;
+                c.remoteDeleted = false;
+            }
+            recorded = true;
+            break;
+        }
+        if (recorded)
+            continue;
+        Conflict c;
+        c.path = p;
+        c.localEntry = *l;
+        c.remoteEntry = *r;
+        conflicts.push_back(c);
+    }
+}
+
 MergeResult Merge(const Manifest &base, const Manifest &local, const Manifest &remote) {
     auto base_map = EntryPaths(base.Entries());
     auto local_map = EntryPaths(local.Entries());
@@ -791,22 +866,39 @@ MergeResult Merge(const Manifest &base, const Manifest &local, const Manifest &r
         }
     }
 
+    // A file and a directory of one name, one from each side, are a
+    // conflict too. Through 1.0.26 nothing was reported and the result
+    // named both, which no directory can hold.
+    reportKindClashes(merged, conflicts, local_map, remote_map);
+
     // Ensure parent directories exist
     ensureDirs(merged);
 
-    // Rebuild manifest from merged map
-    MergeResult result;
-    std::vector<std::string> paths;
-    for (const auto &kv : merged)
-        paths.push_back(kv.first);
-    std::sort(paths.begin(), paths.end());
-
-    for (const auto &p : paths) {
-        Entry e = merged[p];
-        e.name = pathEntryName(p);
-        e.depth = pathToDepth(p);
-        result.merged.AddEntry(std::move(e));
+    // Rebuild manifest from merged map. The map's order is the full paths'
+    // byte order, in which a directory precedes everything under it and
+    // those entries follow it together, as deriveDirs reads them.
+    std::vector<Entry> entries;
+    for (const auto &kv : merged) {
+        Entry e = kv.second;
+        e.name = pathEntryName(kv.first);
+        e.depth = pathToDepth(kv.first);
+        entries.push_back(std::move(e));
     }
+
+    // Every directory the merge changes has the size and C4 ID derived from
+    // what the result holds and the time of the merge; one it doesn't
+    // change, and one carried by reference (no children listed), keep their
+    // lines. Through 1.0.26 a merged directory kept one input's line.
+    std::vector<std::pair<size_t, c4::ID>> dirs;
+    for (size_t i = 0; i < entries.size(); i++) {
+        if (entries[i].IsDir() && i + 1 < entries.size() && entries[i + 1].depth > entries[i].depth)
+            dirs.emplace_back(i, entries[i].id);
+    }
+    detail::deriveDirs(entries, dirs, detail::mergeNow());
+
+    MergeResult result;
+    for (auto &e : entries)
+        result.merged.AddEntry(std::move(e));
 
     // The merged state carries the ID list of every range it holds, from
     // whichever input has it, and none for a range it does not, as a merge

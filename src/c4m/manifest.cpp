@@ -2,6 +2,7 @@
 // C4M manifest: tree index, navigation, sorting, validation, ID computation.
 
 #include "c4/c4m.hpp"
+#include "derive_dirs.hpp"
 #include "entry_line.hpp"
 #include "range_data.hpp"
 
@@ -520,6 +521,56 @@ void Manifest::Validate() const {
 // Filtering
 // ====================================================================
 
+namespace detail {
+
+void deriveDirs(std::vector<Entry> &entries,
+                const std::vector<std::pair<size_t, c4::ID>> &dirs,
+                int64_t now)
+{
+    // Deepest first, so each listing is read with its children's final
+    // lines; a directory's time doesn't enter its own C4 ID, only its
+    // parent's, so it is set once its C4 ID is known.
+    std::vector<size_t> order(dirs.size());
+    for (size_t k = 0; k < order.size(); k++)
+        order[k] = k;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        return entries[dirs[a].first].depth > entries[dirs[b].first].depth;
+    });
+    for (size_t k : order) {
+        size_t i = dirs[k].first;
+        Entry &dir = entries[i];
+        Manifest listing;
+        int64_t size = 0;
+        bool null_size = false;
+        std::vector<size_t> kids;
+        for (size_t j = i + 1; j < entries.size(); j++) {
+            if (entries[j].depth <= dir.depth)
+                break;
+            if (entries[j].depth == dir.depth + 1)
+                kids.push_back(j);
+        }
+        for (size_t j : kids) {
+            Entry child = entries[j];
+            child.depth = 0;
+            listing.AddEntry(child);
+            if (entries[j].size < 0)
+                null_size = true;
+            else
+                size += entries[j].size;
+        }
+        if (!null_size) {
+            for (size_t j : kids)
+                size += static_cast<int64_t>(entries[j].Canonical().size()) + 1; // +1 for '\n'
+        }
+        dir.id = listing.ComputeC4ID();
+        dir.size = null_size ? -1 : size;
+        if (dir.id != dirs[k].second)
+            dir.timestamp = now;
+    }
+}
+
+} // namespace detail
+
 // keepWithAncestors returns the entries of the filesystem holding exactly
 // the entries keep selects (given each entry's full path, a directory's
 // ending in "/") and every directory above one, each the source's line:
@@ -571,57 +622,15 @@ static std::vector<Entry> keepWithAncestors(
     if (present.empty())
         return kept;
     const int64_t now = static_cast<int64_t>(std::time(nullptr));
-    std::vector<size_t> dirs;            // result index of each directory
-    std::vector<const Entry *> stated;   // its line in the source
+    std::vector<std::pair<size_t, c4::ID>> dirs; // result index, stated C4 ID
     for (size_t i = 0; i < entries.size(); i++) {
         if (present.count(paths[i]) == 0)
             continue;
-        if (entries[i].IsDir()) {
-            dirs.push_back(kept.size());
-            stated.push_back(&entries[i]);
-        }
+        if (entries[i].IsDir())
+            dirs.emplace_back(kept.size(), entries[i].id);
         kept.push_back(entries[i]);
     }
-    // Deepest first, so each listing is read with its children's final
-    // lines; a directory's time doesn't enter its own C4 ID, only its
-    // parent's, so it is set once its C4 ID is known.
-    std::vector<size_t> order(dirs.size());
-    for (size_t k = 0; k < order.size(); k++)
-        order[k] = k;
-    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-        return kept[dirs[a]].depth > kept[dirs[b]].depth;
-    });
-    for (size_t k : order) {
-        size_t i = dirs[k];
-        Entry &dir = kept[i];
-        Manifest listing;
-        int64_t size = 0;
-        bool null_size = false;
-        std::vector<size_t> kids;
-        for (size_t j = i + 1; j < kept.size(); j++) {
-            if (kept[j].depth <= dir.depth)
-                break;
-            if (kept[j].depth == dir.depth + 1)
-                kids.push_back(j);
-        }
-        for (size_t j : kids) {
-            Entry child = kept[j];
-            child.depth = 0;
-            listing.AddEntry(child);
-            if (kept[j].size < 0)
-                null_size = true;
-            else
-                size += kept[j].size;
-        }
-        if (!null_size) {
-            for (size_t j : kids)
-                size += static_cast<int64_t>(kept[j].Canonical().size()) + 1; // +1 for '\n'
-        }
-        dir.id = listing.ComputeC4ID();
-        dir.size = null_size ? -1 : size;
-        if (dir.id != stated[k]->id)
-            dir.timestamp = now;
-    }
+    detail::deriveDirs(kept, dirs, now);
     return kept;
 }
 
