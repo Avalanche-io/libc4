@@ -77,7 +77,7 @@ std::vector<Case> cases() {
 
 // The range check compares digits against the largest C4 ID, a literal in
 // the parser. It is the encoder's own text for 64 bytes of 0xff.
-TEST_CASE("id-parse vector: the largest C4 ID is the encoder's text for 64 bytes of 0xff", "[c4][id][vector][s103]") {
+TEST_CASE("id-parse vector: the largest C4 ID is the encoder's text for 64 bytes of 0xff", "[c4][id][vector][strict]") {
     uint8_t ff[64];
     std::fill(ff, ff + 64, 0xff);
     const std::string largest = c4::ID::FromDigest(ff, 64).String();
@@ -89,7 +89,7 @@ TEST_CASE("id-parse vector: the largest C4 ID is the encoder's text for 64 bytes
     REQUIRE_THROWS_AS(c4::ID::Parse(over), std::invalid_argument);
 }
 
-TEST_CASE("id-parse vector: every case parses or is refused as it states", "[c4][id][vector][s103]") {
+TEST_CASE("id-parse vector: every case parses or is refused as it states", "[c4][id][vector][strict]") {
     const auto all = cases();
     REQUIRE(all.size() == 117);
     size_t ok = 0, refused = 0;

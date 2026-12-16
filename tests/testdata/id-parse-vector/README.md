@@ -14,9 +14,8 @@ base-58 digits (left-padded with `1`), naming a number below 2^512.
 | `cases.tsv` | 117 cases (43 accepted, 74 refused), copied byte for byte from the generator's output |
 | `gen.py`    | the generator: `python3 gen.py cases.tsv` writes `cases.tsv` exactly, on every run  |
 
-`cases.tsv` was made by `gen.py` in the release lead's audit
-(`lead-1027/AUDIT/runs/id-parse-vector/`, commit d94b823); both files here
-are that commit's, byte for byte (SHA-256 of `cases.tsv`:
+`cases.tsv` was made by `gen.py`; it is the same file, byte for byte, in
+core and in every port of the suite (SHA-256 of `cases.tsv`:
 `fb6785104a60d1e860ca5e9945c662fa945dac3bdf4036dd0f5b0cb84c08517a`), and
 running `gen.py` gives the same `cases.tsv`. Never edit it by hand.
 
