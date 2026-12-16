@@ -95,6 +95,23 @@ struct TreeIndex {
 };
 
 // A parsed .c4m manifest.
+//
+// A manifest whose Base() is set is a fragment: its c4m's first line named
+// that base, and its entries are a patch over it, not a whole tree (the
+// maintainer, 2026-12-16: "One should never think of a c4m with a base
+// complete. It is a message fragment."). Parse reads one; Encode, WriteFile,
+// CanonicalizeC4m and EncodePatch write its base line first; Base(),
+// Version(), Entries(), AllEntries(), EntryCount(), RangeData(), Copy(),
+// SortEntries() and the raw mutators (AddEntry, SetBase, SetVersion,
+// SetRangeData, InvalidateIndex) read no tree and take one; ApplyPatch(base,
+// fragment), given the base it names, makes it whole. Every other function
+// that reads the entries as a tree (navigation, PathList, RemoveEntry,
+// MoveEntry, Canonicalize, the C4 ID, the filters, Validate, PatchDiff,
+// Diff, Merge, ApplyPatch with any other base, ResolvePatchChain of a chain
+// over a base) throws std::runtime_error naming the base. Through 1.0.27 the
+// encoders dropped the base line, so a fragment written out read back, in
+// libc4 and in core, as a whole tree of only its section, and every other
+// function took the section for the whole tree.
 class Manifest {
 public:
     Manifest() = default;
@@ -120,7 +137,9 @@ public:
     // Sort entries (files before dirs at each level, natural sort within)
     void SortEntries();
 
-    // Validate manifest structure (throws on error)
+    // Validate manifest structure (throws on error). A well-formed fragment
+    // is not a whole tree: Validate throws, saying it is a fragment and
+    // naming its base.
     void Validate() const;
 
     // Access fields
@@ -170,6 +189,7 @@ public:
     c4::ID RootID() const;
 
     // Computed C4 ID of the manifest (canonicalize + sort + hash root entries).
+    // A fragment has none until it is made whole: it throws, naming the base.
     c4::ID ComputeC4ID() const;
 
     // Mutators
@@ -282,7 +302,10 @@ PatchResult PatchDiff(const Manifest &old_m, const Manifest &new_m);
 // ApplyPatch applies patch entries to a base manifest. Identical with no
 // children under it = removal (entry and subtree); identical directory with
 // children under it = deepening (entry kept, children applied recursively);
-// otherwise replace; new path = addition.
+// otherwise replace; new path = addition. A patch that names its base (a
+// fragment) is applied only to that base: given any other, it throws,
+// naming both C4 IDs, before anything is built. A fragment given as the
+// base throws, naming its base.
 Manifest ApplyPatch(const Manifest &base, const Manifest &patch);
 
 // Diff compares two manifests and returns categorized results.
@@ -291,7 +314,9 @@ DiffResult Diff(const Manifest &a, const Manifest &b);
 // EntryPaths builds a map from full path to entry pointer.
 std::map<std::string, const Entry *> EntryPaths(const std::vector<Entry> &entries);
 
-// EncodePatch encodes a PatchResult as c4m text: the old state's ID, the
+// EncodePatch encodes a PatchResult as c4m text: the old state's ID (or, for
+// a patch that names its base, that base; an oldID naming another state
+// throws), the
 // entries, then the inline ID lists of the ranges the patch adds or changes
 // (pr.patch.RangeData()). The new state's ID is never written: a c4m file
 // never ends with its own ID (2026-11-08); the patch resolves to pr.newID.
@@ -303,7 +328,10 @@ std::string EncodePatch(const PatchResult &pr);
 std::vector<PatchSection> DecodePatchChain(std::istream &input);
 std::vector<PatchSection> DecodePatchChain(std::string_view data);
 
-// ResolvePatchChain applies patches sequentially. stopAt=0 means all. The
+// ResolvePatchChain applies patches sequentially. stopAt=0 means all. A
+// chain whose first section names a base (a fragment) throws, naming it: to
+// resolve one, put the base's entries first, as a section with no base ID.
+// The
 // result carries the ID list of every range it holds, from whichever
 // section carried it, and none for a range a patch removed. A section whose
 // opening C4 ID names a state other than the one the sections before it

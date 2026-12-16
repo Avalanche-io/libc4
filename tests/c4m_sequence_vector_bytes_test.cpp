@@ -17,10 +17,12 @@
 // Bytes are compared by SHA-512 from OpenSSL directly, never libc4's own C4
 // ID code. Every vendored .c4m must be named by exactly one row.
 //
-// Three rows state rules that are not on this line; kLine replaces them
-// with what the Go library on core's release/1.0.27 writes, as
+// One row states a rule that is not on this line; kLine replaces it with
+// what the Go library on core's release/1.0.27 does, as
 // testdata/line-1.0.27/README.md records. The vector files themselves are
-// master's, unedited.
+// master's, unedited. Until 2026-12-16 two more rows were replaced, because
+// the encoder dropped a fragment's base line; it writes it now (the
+// maintainer's fragment ruling), and master's "itself" holds for both.
 //
 // Every file is decoded by Manifest::Parse, which resolves a chain as core
 // release/1.0.27's decoder does. Through 1.0.26 Parse concatenated a chain's
@@ -57,9 +59,6 @@ const std::vector<std::string> kVectors = {
 
 // The rows that state rules not on this line, with what this line writes instead.
 const std::map<std::string, std::string> kLine = {
-    // 1.0.x drops an external base line on re-encode (keeping it is c4 #145).
-    {"range-data-vector/add.c4m", "`../line-1.0.27/range-data-vector/add.c4m`"},
-    {"range-data-vector/remove.c4m", "`../line-1.0.27/range-data-vector/remove.c4m`"},
     // On 1.0.x a 0 beside a non-empty C4 ID is a known 0 (null is c4 #68).
     {"sequence-null-size-vector/frames-zero-spelled.c4m", "itself"},
 };

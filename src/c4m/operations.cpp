@@ -6,6 +6,7 @@
 #include "c4/c4m.hpp"
 #include "derive_dirs.hpp"
 #include "entry_line.hpp"
+#include "fragment.hpp"
 #include "range_data.hpp"
 
 #include <algorithm>
@@ -211,6 +212,8 @@ static void diffTree(const std::vector<Entry> &old_entries,
 // -----------------------------------------------------------------------
 
 PatchResult PatchDiff(const Manifest &old_m, const Manifest &new_m) {
+    detail::requireWhole(old_m, "PatchDiff");
+    detail::requireWhole(new_m, "PatchDiff");
     // Get root children from each manifest
     std::vector<const Entry *> old_root, new_root;
     for (const auto &e : old_m.Entries()) {
@@ -327,6 +330,19 @@ static void flattenPatchTree(const PatchNode &node, int depth, std::vector<Entry
 }
 
 Manifest ApplyPatch(const Manifest &base, const Manifest &patch) {
+    // The base is read as a whole tree. A patch that names its base (a
+    // fragment) is made whole only by that base: any other state, the empty
+    // one included, is refused, naming both C4 IDs, before anything is
+    // built. Through 1.0.27 the patch's base was never compared, so a
+    // fragment applied to another state gave a wrong tree, silently.
+    detail::requireWhole(base, "ApplyPatch, as the base,");
+    if (!patch.Base().IsNil()) {
+        const c4::ID given = base.ComputeC4ID();
+        if (given != patch.Base())
+            throw std::runtime_error("c4m: patch ID does not match prior content: the fragment names its base " +
+                                     patch.Base().String() + "; the manifest given as its base is " +
+                                     given.String() + "; nothing was applied");
+    }
     PatchNode base_tree = buildPatchTree(base);
     PatchNode patch_tree = buildPatchTree(patch);
     applyPatchTree(base_tree, patch_tree);
@@ -350,6 +366,8 @@ Manifest ApplyPatch(const Manifest &base, const Manifest &patch) {
 // -----------------------------------------------------------------------
 
 DiffResult Diff(const Manifest &a, const Manifest &b) {
+    detail::requireWhole(a, "Diff");
+    detail::requireWhole(b, "Diff");
     // Build name maps
     std::unordered_map<std::string, const Entry *> a_map, b_map;
     for (const auto &e : a.Entries())
@@ -423,12 +441,24 @@ std::string EncodePatch(const PatchResult &pr) {
             throw std::runtime_error("c4m: path traversal: name '" + e.name +
                                      "' is a path, not an entry name (only a directory's trailing / is allowed)");
     }
+    // A patch that names its base (a fragment) opens with that base, so
+    // what is written is still a fragment. An oldID naming another state
+    // can't both open it, and is refused. Through 1.0.27 the patch's base
+    // was dropped.
+    c4::ID opening = pr.oldID;
+    if (!pr.patch.Base().IsNil()) {
+        if (!opening.IsNil() && opening != pr.patch.Base())
+            throw std::runtime_error("c4m: patch ID does not match prior content: the fragment names its base " +
+                                     pr.patch.Base().String() + "; oldID names " + opening.String());
+        opening = pr.patch.Base();
+    }
+
     std::string out;
     out.reserve(4096);
 
     // Old ID (page boundary)
-    if (!pr.oldID.IsNil()) {
-        out += pr.oldID.String();
+    if (!opening.IsNil()) {
+        out += opening.String();
         out += '\n';
     }
 
@@ -577,6 +607,17 @@ Manifest ResolvePatchChain(const std::vector<PatchSection> &sections, int stopAt
         Manifest m;
         return m;
     }
+
+    // A chain whose first section names a base is a fragment: its sections
+    // resolve only onto that base, which this function is not given. It is
+    // refused, naming the base; to resolve it, put the base's entries first
+    // as a section of their own (its opening C4 ID is then checked like any
+    // other). Through 1.0.27 the first section was taken for the whole tree.
+    if (!sections[0].baseID.IsNil())
+        throw std::runtime_error("c4m: unresolved external base " + sections[0].baseID.String() +
+                                 ": this chain is a fragment (its first section is a patch over that base), "
+                                 "and ResolvePatchChain reads a whole tree; put the base's entries first, "
+                                 "as a section of their own");
 
     int limit = static_cast<int>(sections.size());
     if (stopAt > 0 && stopAt < limit)
@@ -797,6 +838,9 @@ static void reportKindClashes(const std::map<std::string, Entry> &merged,
 }
 
 MergeResult Merge(const Manifest &base, const Manifest &local, const Manifest &remote) {
+    detail::requireWhole(base, "Merge");
+    detail::requireWhole(local, "Merge");
+    detail::requireWhole(remote, "Merge");
     auto base_map = EntryPaths(base.Entries());
     auto local_map = EntryPaths(local.Entries());
     auto remote_map = EntryPaths(remote.Entries());

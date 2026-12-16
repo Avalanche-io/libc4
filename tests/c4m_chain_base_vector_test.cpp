@@ -14,6 +14,7 @@
 #include "c4/c4.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -63,7 +64,12 @@ TEST_CASE("chain-base vector: one section over a base keeps its base", "[c4m][ch
     c4m::Manifest m = c4m::Manifest::Parse(readAll(fixture("d1.c4m")));
     REQUIRE(m.Base().String() == base);
     REQUIRE(m.EntryCount() == 1);
-    REQUIRE(m.GetEntry("a.txt") != nullptr);
+    REQUIRE(m.Entries()[0].name == "a.txt");
+    // The section is a patch over the base, not a tree: a lookup by path
+    // reads a tree, and refuses it, naming the base (the fragment ruling of
+    // 2026-12-16; c4m_fragment_test.cpp). Through 1.0.27 it answered from
+    // the section.
+    REQUIRE_THROWS_WITH(m.GetEntry("a.txt"), Catch::Matchers::ContainsSubstring(base));
 }
 
 TEST_CASE("chain-base vector: two sections over a base are refused, naming it", "[c4m][chain-base]") {

@@ -28,8 +28,16 @@ std::string Manifest::Encode() const {
     std::string out;
     out.reserve(4096);
 
-    // Entry-only output (no @c4m header, no @base directive).
-    // This matches the Go reference encoder which produces entries only.
+    // A fragment's base comes first, as its bare C4 ID, so what is written
+    // is still a fragment: Parse, Encode, Parse gives the same base and
+    // entries. Through 1.0.27 the base line was dropped, and the section
+    // written alone read back, here and in core, as a whole tree.
+    if (!copy.Base().IsNil()) {
+        out += copy.Base().String();
+        out += '\n';
+    }
+
+    // Then the entries (no @c4m header, no @base directive).
     for (const auto &entry : copy.Entries()) {
         out += entry.Format(2);
         out += '\n';

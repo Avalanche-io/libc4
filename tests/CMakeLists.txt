@@ -155,8 +155,9 @@ catch_discover_tests(c4m_range_vectors_test)
 
 # Every c4m file in the three sequence vectors round-trips as its README's
 # table says, compared by OpenSSL's SHA-512 (main's c4m_vector_bytes_test,
-# scoped to this line; 2026-11-16). Rows that state rules not on this line are replaced
-# by what core release/1.0.27's library writes (testdata/line-1.0.27/).
+# scoped to this line; 2026-11-16). A row that states a rule not on this
+# line is replaced by what core release/1.0.27's library does
+# (testdata/line-1.0.27/).
 add_executable(c4m_sequence_vector_bytes_test c4m_sequence_vector_bytes_test.cpp)
 target_link_libraries(c4m_sequence_vector_bytes_test PRIVATE c4 OpenSSL::Crypto Catch2::Catch2WithMain)
 target_compile_definitions(c4m_sequence_vector_bytes_test PRIVATE
@@ -175,6 +176,19 @@ if(C4_CORE_BIN)
     target_compile_definitions(c4m_core_chain_test PRIVATE C4M_CORE_BIN="${C4_CORE_BIN}")
 endif()
 catch_discover_tests(c4m_core_chain_test)
+
+# A c4m whose first line names a base is a fragment (the maintainer,
+# 2026-12-16): written back out it keeps its base line, applied it is made
+# whole only by the base it names, and every function that reads it as a
+# tree refuses it. -DC4_CORE_BIN also has core's c4 read what libc4 writes.
+add_executable(c4m_fragment_test c4m_fragment_test.cpp)
+target_link_libraries(c4m_fragment_test PRIVATE c4 Catch2::Catch2WithMain)
+target_compile_definitions(c4m_fragment_test PRIVATE
+    C4M_CHAIN_BASE_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata/chain-base-vector")
+if(C4_CORE_BIN)
+    target_compile_definitions(c4m_fragment_test PRIVATE C4M_CORE_BIN="${C4_CORE_BIN}")
+endif()
+catch_discover_tests(c4m_fragment_test)
 
 # Cross-implementation chain-base vector (a chain over an external base). A
 # plain parser gives one section with its base named and refuses two or

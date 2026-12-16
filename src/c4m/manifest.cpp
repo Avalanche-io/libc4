@@ -4,6 +4,7 @@
 #include "c4/c4m.hpp"
 #include "derive_dirs.hpp"
 #include "entry_line.hpp"
+#include "fragment.hpp"
 #include "range_data.hpp"
 
 #include <algorithm>
@@ -18,6 +19,21 @@
 namespace c4m {
 
 using detail::isPathName;
+using detail::requireWhole;
+
+// requireWhole is the one guard for a fragment: a c4m whose first line names
+// a base is a patch over that base and describes no tree by itself (the
+// maintainer, 2026-12-16: "One should never think of a c4m with a base
+// complete. It is a message fragment."). Every public function that reads
+// the entries as a tree calls it first. Through 1.0.27 each of them
+// took the section for the whole tree.
+void detail::requireWhole(const Manifest &m, const char *what) {
+    if (m.Base().IsNil())
+        return;
+    throw std::runtime_error(std::string("c4m: unresolved external base ") + m.Base().String() +
+                             ": this c4m is a fragment (a patch over that base, not a whole tree), and " +
+                             what + " reads a whole tree; make it whole first with ApplyPatch(base, fragment)");
+}
 
 // --------------------------------------------------------------------
 // globMatch: simple glob supporting * and ?
@@ -123,18 +139,21 @@ const TreeIndex &Manifest::ensureIndex() const {
 // ====================================================================
 
 const Entry *Manifest::GetEntry(const std::string &path) const {
+    requireWhole(*this, "GetEntry");
     const auto &idx = ensureIndex();
     auto it = idx.by_path.find(path);
     return (it != idx.by_path.end()) ? it->second : nullptr;
 }
 
 const Entry *Manifest::GetEntryByName(const std::string &name) const {
+    requireWhole(*this, "GetEntryByName");
     const auto &idx = ensureIndex();
     auto it = idx.by_name.find(name);
     return (it != idx.by_name.end()) ? it->second : nullptr;
 }
 
 std::string Manifest::EntryPath(const Entry *e) const {
+    requireWhole(*this, "EntryPath");
     if (!e)
         return "";
     const auto &idx = ensureIndex();
@@ -143,6 +162,7 @@ std::string Manifest::EntryPath(const Entry *e) const {
 }
 
 std::vector<const Entry *> Manifest::Children(const Entry *e) const {
+    requireWhole(*this, "Children");
     if (!e || !e->IsDir())
         return {};
     const auto &idx = ensureIndex();
@@ -151,6 +171,7 @@ std::vector<const Entry *> Manifest::Children(const Entry *e) const {
 }
 
 const Entry *Manifest::Parent(const Entry *e) const {
+    requireWhole(*this, "Parent");
     if (!e || e->depth == 0)
         return nullptr;
     const auto &idx = ensureIndex();
@@ -159,6 +180,7 @@ const Entry *Manifest::Parent(const Entry *e) const {
 }
 
 std::vector<const Entry *> Manifest::Siblings(const Entry *e) const {
+    requireWhole(*this, "Siblings");
     if (!e)
         return {};
     const auto &idx = ensureIndex();
@@ -184,6 +206,7 @@ std::vector<const Entry *> Manifest::Siblings(const Entry *e) const {
 }
 
 std::vector<const Entry *> Manifest::Ancestors(const Entry *e) const {
+    requireWhole(*this, "Ancestors");
     if (!e || e->depth == 0)
         return {};
     const auto &idx = ensureIndex();
@@ -197,6 +220,7 @@ std::vector<const Entry *> Manifest::Ancestors(const Entry *e) const {
 }
 
 std::vector<const Entry *> Manifest::Descendants(const Entry *e) const {
+    requireWhole(*this, "Descendants");
     if (!e || !e->IsDir())
         return {};
     const auto &idx = ensureIndex();
@@ -216,11 +240,13 @@ std::vector<const Entry *> Manifest::Descendants(const Entry *e) const {
 }
 
 std::vector<const Entry *> Manifest::Root() const {
+    requireWhole(*this, "Root");
     const auto &idx = ensureIndex();
     return idx.root;
 }
 
 std::vector<const Entry *> Manifest::GetEntriesAtDepth(int depth) const {
+    requireWhole(*this, "GetEntriesAtDepth");
     std::vector<const Entry *> result;
     for (const auto &e : entries_) {
         if (e.depth == depth)
@@ -230,6 +256,7 @@ std::vector<const Entry *> Manifest::GetEntriesAtDepth(int depth) const {
 }
 
 std::vector<std::string> Manifest::PathList() const {
+    requireWhole(*this, "PathList");
     const auto &idx = ensureIndex();
     std::vector<std::string> paths;
     paths.reserve(entries_.size());
@@ -252,6 +279,7 @@ void Manifest::AddEntry(Entry e) {
 }
 
 void Manifest::RemoveEntry(const Entry *e) {
+    requireWhole(*this, "RemoveEntry");
     if (!e)
         return;
     std::unordered_set<const Entry *> toRemove;
@@ -272,6 +300,7 @@ void Manifest::RemoveEntry(const Entry *e) {
 
 void Manifest::MoveEntry(const Entry *e, const Entry *new_parent,
                           const std::string &new_name) {
+    requireWhole(*this, "MoveEntry");
     if (!e)
         return;
     int target_depth = new_parent ? new_parent->depth + 1 : 0;
@@ -324,6 +353,7 @@ Manifest Manifest::Copy() const {
 // Through 1.0.26 a null directory timestamp was filled with the newest time
 // among its children.
 void Manifest::Canonicalize() {
+    requireWhole(*this, "Canonicalize");
     for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
         Entry &entry = *it;
         if (!entry.IsDir() || entry.size >= 0)
@@ -381,6 +411,7 @@ void Manifest::Canonicalize() {
 // no conforming c4m text exists to hash. It gets the nil ID, the format's
 // "unavailable", as in Go.
 c4::ID Manifest::ComputeC4ID() const {
+    requireWhole(*this, "ComputeC4ID");
     for (const auto &e : entries_) {
         if (isPathName(e.name))
             return c4::ID();
@@ -404,6 +435,7 @@ c4::ID Manifest::ComputeC4ID() const {
 }
 
 c4::ID Manifest::RootID() const {
+    requireWhole(*this, "RootID");
     return ComputeC4ID();
 }
 
@@ -515,6 +547,9 @@ void Manifest::Validate() const {
             dirStack[static_cast<size_t>(e.depth)] = e.name;
         }
     }
+    // A fragment is well formed and still not a whole tree: Validate says
+    // so, naming the base, rather than passing it. Through 1.0.27 it passed.
+    requireWhole(*this, "Validate");
 }
 
 // ====================================================================
@@ -635,6 +670,7 @@ static std::vector<Entry> keepWithAncestors(
 }
 
 Manifest Manifest::FilterByPath(const std::string &pattern) const {
+    requireWhole(*this, "FilterByPath");
     Manifest result;
     result.version_ = version_;
     result.entries_ = keepWithAncestors(entries_, [&](const std::string &, const Entry &e) {
@@ -647,6 +683,7 @@ Manifest Manifest::FilterByPath(const std::string &pattern) const {
 }
 
 Manifest Manifest::FilterByPrefix(const std::string &prefix) const {
+    requireWhole(*this, "FilterByPrefix");
     Manifest result;
     result.version_ = version_;
     result.entries_ = keepWithAncestors(entries_, [&](const std::string &p, const Entry &) {
