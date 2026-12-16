@@ -69,7 +69,8 @@ c4m::Manifest fragment() { return c4m::Manifest::Parse(std::string_view(vec("d1.
 c4m::Manifest base() { return c4m::Manifest::Parse(std::string_view(vec("base.c4m"))); }
 
 // refuses runs fn and requires the one refusal: a std::runtime_error naming
-// the base and saying the c4m is a fragment.
+// the base, saying the c4m is a fragment, and naming the function called
+// (what's first word), so each function refuses on its own account.
 void refuses(const std::string &what, const std::function<void()> &fn) {
     INFO(what);
     try {
@@ -78,6 +79,7 @@ void refuses(const std::string &what, const std::function<void()> &fn) {
     } catch (const std::runtime_error &e) {
         CHECK_THAT(e.what(), ContainsSubstring(baseID()));
         CHECK_THAT(e.what(), ContainsSubstring("fragment"));
+        CHECK_THAT(e.what(), ContainsSubstring(what.substr(0, what.find_first_of(", "))));
     }
 }
 

@@ -96,10 +96,13 @@ struct TreeIndex {
 
 // A parsed .c4m manifest.
 //
-// A manifest whose Base() is set is a fragment: its c4m's first line named
-// that base, and its entries are a patch over it, not a whole tree (the
-// maintainer, 2026-12-16: "One should never think of a c4m with a base
-// complete. It is a message fragment."). Parse reads one; Encode, WriteFile,
+// A c4m that opens with a bare C4 ID is a message fragment: it describes no
+// tree by itself. It is made whole (its base chain constructed) before it is
+// applied or read as a tree, and refused, naming what is missing, when its
+// base chain cannot be fully constructed (the maintainer, 2026-12-16: "One
+// should never think of a c4m with a base complete. It is a message
+// fragment."). In libc4 a fragment is a Manifest whose Base() is that C4 ID
+// and whose entries are the patch over it. Parse reads one; Encode, WriteFile,
 // CanonicalizeC4m and EncodePatch write its base line first; Base(),
 // Version(), Entries(), AllEntries(), EntryCount(), RangeData(), Copy(),
 // SortEntries() and the raw mutators (AddEntry, SetBase, SetVersion,
@@ -119,7 +122,9 @@ public:
     // Parse from string. A chain is resolved: each patch section's opening
     // bare C4 ID must name the state the sections before it make, or Parse
     // throws std::runtime_error naming both C4 IDs, as for its other format
-    // errors.
+    // errors. A c4m that opens with a bare C4 ID is a message fragment: Parse
+    // keeps that ID as Base() and its section as the entries, and refuses a
+    // second section, naming the base, since only the base could resolve it.
     static Manifest Parse(std::string_view data);
 
     // Parse from file
@@ -144,6 +149,8 @@ public:
 
     // Access fields
     const std::string &Version() const { return version_; }
+    // The base a message fragment names (its opening bare C4 ID); nil for a
+    // whole tree.
     const c4::ID &Base() const { return base_; }
     const std::vector<Entry> &Entries() const { return entries_; }
     size_t EntryCount() const { return entries_.size(); }
@@ -276,7 +283,10 @@ struct DiffResult {
 
 // PatchSection: one section of a patch chain (base or delta).
 struct PatchSection {
-    c4::ID baseID;               // C4 ID preceding this section (nil for first)
+    // The bare C4 ID opening this section: the state the sections before it
+    // make; on the first section, the base a message fragment names, or nil
+    // for a chain that starts with a whole tree.
+    c4::ID baseID;
     std::vector<Entry> entries;   // Entries in this section
     // The inline ID lists written in this section, after its entries, keyed
     // by each list's own C4 ID (Go's PatchSection.RangeData).
@@ -303,7 +313,7 @@ PatchResult PatchDiff(const Manifest &old_m, const Manifest &new_m);
 // children under it = removal (entry and subtree); identical directory with
 // children under it = deepening (entry kept, children applied recursively);
 // otherwise replace; new path = addition. A patch that names its base (a
-// fragment) is applied only to that base: given any other, it throws,
+// message fragment) is applied only to that base: given any other, it throws,
 // naming both C4 IDs, before anything is built. A fragment given as the
 // base throws, naming its base.
 Manifest ApplyPatch(const Manifest &base, const Manifest &patch);
@@ -325,11 +335,15 @@ std::string EncodePatch(const PatchResult &pr);
 // DecodePatchChain parses c4m text into sections separated by bare C4 ID lines.
 // Each section keeps the inline ID lists written in it. Two bare C4 IDs in a
 // row that differ can't both name one state, and throw std::runtime_error.
+// Text that opens with a bare C4 ID is a message fragment: its first
+// section's baseID is that base, and ResolvePatchChain refuses it until the
+// base's entries are put first.
 std::vector<PatchSection> DecodePatchChain(std::istream &input);
 std::vector<PatchSection> DecodePatchChain(std::string_view data);
 
 // ResolvePatchChain applies patches sequentially. stopAt=0 means all. A
-// chain whose first section names a base (a fragment) throws, naming it: to
+// chain whose first section names a base (a message fragment) throws,
+// naming it: to
 // resolve one, put the base's entries first, as a section with no base ID.
 // The
 // result carries the ID list of every range it holds, from whichever
