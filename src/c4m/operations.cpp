@@ -339,9 +339,9 @@ Manifest ApplyPatch(const Manifest &base, const Manifest &patch) {
     if (!patch.Base().IsNil()) {
         const c4::ID given = base.ComputeC4ID();
         if (given != patch.Base())
-            throw std::runtime_error("c4m: patch ID does not match prior content: the fragment names its base " +
-                                     patch.Base().String() + "; the manifest given as its base is " +
-                                     given.String() + "; nothing was applied");
+            throw std::runtime_error("c4m: patch ID does not match prior content: the patch names base " +
+                                     patch.Base().String() + "; the state given is " + given.String() +
+                                     "; nothing was applied");
     }
     PatchNode base_tree = buildPatchTree(base);
     PatchNode patch_tree = buildPatchTree(patch);
@@ -448,7 +448,7 @@ std::string EncodePatch(const PatchResult &pr) {
     c4::ID opening = pr.oldID;
     if (!pr.patch.Base().IsNil()) {
         if (!opening.IsNil() && opening != pr.patch.Base())
-            throw std::runtime_error("c4m: patch ID does not match prior content: the fragment names its base " +
+            throw std::runtime_error("c4m: patch ID does not match prior content: the patch names base " +
                                      pr.patch.Base().String() + "; oldID names " + opening.String());
         opening = pr.patch.Base();
     }

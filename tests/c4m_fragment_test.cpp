@@ -68,8 +68,8 @@ std::string baseID() { return trimmed(vec("base-id.txt")); }
 c4m::Manifest fragment() { return c4m::Manifest::Parse(std::string_view(vec("d1.c4m"))); }
 c4m::Manifest base() { return c4m::Manifest::Parse(std::string_view(vec("base.c4m"))); }
 
-// refuses runs fn and requires the one refusal: a std::runtime_error naming
-// the base, saying the c4m is a fragment, and naming the function called
+// refuses runs fn and requires the one refusal: a std::runtime_error saying
+// the base it names is unresolved, saying the c4m is a fragment, and naming the function called
 // (what's first word), so each function refuses on its own account.
 void refuses(const std::string &what, const std::function<void()> &fn) {
     INFO(what);
@@ -77,7 +77,8 @@ void refuses(const std::string &what, const std::function<void()> &fn) {
         fn();
         FAIL_CHECK(what << " took the fragment's section for a whole tree; it must refuse, naming the base");
     } catch (const std::runtime_error &e) {
-        CHECK_THAT(e.what(), ContainsSubstring(baseID()));
+        // No base was supplied: the refusal says the base is unresolved.
+        CHECK_THAT(e.what(), ContainsSubstring("unresolved external base " + baseID()));
         CHECK_THAT(e.what(), ContainsSubstring("fragment"));
         CHECK_THAT(e.what(), ContainsSubstring(what.substr(0, what.find_first_of(", "))));
     }
@@ -195,11 +196,16 @@ TEST_CASE("fragment: ApplyPatch refuses a base other than the one the fragment n
         (void)c4m::ApplyPatch(other, d);
         FAIL("ApplyPatch applied a fragment to a state other than the base it names");
     } catch (const std::runtime_error &e) {
-        CHECK_THAT(e.what(), ContainsSubstring(baseID()));
-        CHECK_THAT(e.what(), ContainsSubstring(other.ComputeC4ID().String()));
+        // A wrong base is a mismatch, saying both C4 IDs, as core's
+        // ErrPatchIDMismatch does; "unresolved" is for a base not supplied.
+        CHECK_THAT(e.what(), ContainsSubstring("the patch names base " + baseID()));
+        CHECK_THAT(e.what(), ContainsSubstring("the state given is " + other.ComputeC4ID().String()));
+        CHECK_THAT(e.what(), !ContainsSubstring("unresolved"));
     }
     // The empty manifest is a state too, and not this base.
-    REQUIRE_THROWS_WITH(c4m::ApplyPatch(c4m::Manifest(), d), ContainsSubstring(baseID()));
+    REQUIRE_THROWS_WITH(c4m::ApplyPatch(c4m::Manifest(), d),
+                        ContainsSubstring("the patch names base " + baseID()) &&
+                            ContainsSubstring("the state given is " + c4m::Manifest().ComputeC4ID().String()));
 }
 
 TEST_CASE("fragment: given the base it names, it is made whole", "[c4m][fragment][whole]") {
