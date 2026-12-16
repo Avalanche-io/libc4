@@ -23,8 +23,8 @@ using detail::requireWhole;
 
 // requireWhole is the one guard for a fragment: a c4m whose first line names
 // a base is a patch over that base and describes no tree by itself (the
-// maintainer, 2026-12-16: "One should never think of a c4m with a base
-// complete. It is a message fragment."). Every public function that reads
+// maintainer's ruling of 2026-12-16; the c4m specification, "First-Line
+// Bare C4 ID (External Base Reference)"). Every public function that reads
 // the entries as a tree calls it first. Through 1.0.27 each of them
 // took the section for the whole tree.
 void detail::requireWhole(const Manifest &m, const char *what) {

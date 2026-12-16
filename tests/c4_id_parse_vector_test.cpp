@@ -5,7 +5,7 @@
 // std::invalid_argument naming the kind of fault, checked in the vector's
 // order (length, prefix, first bad character, range), while c4_id_parse
 // returns C4_ERR_INVALID_ID. By the maintainer's ruling of 2026-12-16 a
-// parser is strict: "Anything else is not a C4 ID."
+// parser is strict: anything that is not a C4 ID is refused.
 
 #include "c4/c4.h"
 #include "c4/c4.hpp"

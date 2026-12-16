@@ -99,9 +99,9 @@ struct TreeIndex {
 // A c4m that opens with a bare C4 ID is a message fragment: it describes no
 // tree by itself. It is made whole (its base chain constructed) before it is
 // applied or read as a tree, and refused, naming what is missing, when its
-// base chain cannot be fully constructed (the maintainer, 2026-12-16: "One
-// should never think of a c4m with a base complete. It is a message
-// fragment."). In libc4 a fragment is a Manifest whose Base() is that C4 ID
+// base chain cannot be fully constructed (the maintainer's ruling of
+// 2026-12-16; the c4m specification, "First-Line Bare C4 ID (External Base
+// Reference)"). In libc4 a fragment is a Manifest whose Base() is that C4 ID
 // and whose entries are the patch over it. Parse reads one; Encode, WriteFile,
 // CanonicalizeC4m and EncodePatch write its base line first; Base(),
 // Version(), Entries(), AllEntries(), EntryCount(), RangeData(), Copy(),

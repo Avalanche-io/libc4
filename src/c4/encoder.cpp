@@ -200,11 +200,10 @@ std::string ID::String() const {
     return "c4" + encoded;
 }
 
-// Parse is strict, by the maintainer's ruling of 2026-12-16 ("a strict
-// parser that will reject anything that isn't a 64-bit encoded number with
-// the required c4 prefix and padding. Anything else is not a C4 ID."): the
-// text is exactly 90 bytes, "c4" then 88 base-58 digits, naming a number
-// below 2^512. Anything else throws std::invalid_argument naming the first
+// Parse is strict, by the maintainer's ruling of 2026-12-16: the text is
+// exactly 90 bytes, "c4" then 88 base-58 digits, left-padded with "1",
+// naming a number below 2^512 (the 64-byte digest); anything else is not a
+// C4 ID. Anything else throws std::invalid_argument naming the first
 // fault, checked in this order, as the shared ID-parse vector states:
 //   "C4 ID length: ..."         the text is not 90 bytes;
 //   "C4 ID prefix: ..."         it does not start with "c4";

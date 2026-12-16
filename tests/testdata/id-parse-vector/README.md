@@ -2,10 +2,9 @@
 
 The conformance fixture for parsing C4 ID text, shared by every
 implementation in the suite (1.0.28). By the maintainer's ruling of
-2026-12-16, a parser is strict: "a strict parser that will reject anything
-that isn't a 64-bit encoded number with the required c4 prefix and padding.
-Anything else is not a C4 ID." A C4 ID is exactly 90 bytes, `c4` then 88
-base-58 digits (left-padded with `1`), naming a number below 2^512.
+2026-12-16, parsing is strict: a C4 ID is exactly 90 bytes, `c4` then 88
+base-58 digits (left-padded with `1`), naming a number below 2^512 (the
+64-byte digest); anything else is not a C4 ID and is refused.
 
 ## Files
 
