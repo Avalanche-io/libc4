@@ -511,15 +511,6 @@ static bool isInlineIDList(const std::string &s) {
     return true;
 }
 
-// readLine: read one line, strip \r
-static bool readChainLine(std::istream &in, std::string &line) {
-    if (!std::getline(in, line))
-        return false;
-    if (!line.empty() && line.back() == '\r')
-        line.pop_back();
-    return true;
-}
-
 std::vector<PatchSection> DecodePatchChain(std::istream &input) {
     std::vector<PatchSection> sections;
     PatchSection current;
@@ -527,9 +518,11 @@ std::vector<PatchSection> DecodePatchChain(std::istream &input) {
     int indent_width = -1;
     std::string line;
 
+    // A CR anywhere is refused, as Parse and core's decoder refuse it.
+    // Through 1.0.27 a trailing CR was stripped here, so a CRLF chain read
+    // in DecodePatchChain and was refused by Parse.
     int line_num = 0;
-    while (readChainLine(input, line)) {
-        line_num++;
+    while (detail::readLine(input, line, line_num)) {
         // Trim
         std::string trimmed = line;
         size_t first = trimmed.find_first_not_of(' ');

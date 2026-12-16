@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "c4/c4.hpp"
 #include "c4/c4.h"
+#include "c4/c4m.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <array>
 #include <cstring>
 #include <sstream>
 #include <string>
+#include <vector>
 
 // =============================================================
 // Test vectors from the Go reference implementation.
@@ -338,4 +341,87 @@ TEST_CASE("Tree ID: two IDs equal to Sum", "[c4][tree]") {
     auto tree = ids.TreeID();
     auto sum = a.Sum(b);
     REQUIRE(tree == sum);
+}
+
+// =============================================================
+// S103: a C4 ID is "c4" then the base58 of a SHA-512 digest, a value below
+// 2^512. Text not starting "c4", and a value of 2^512 or more, are refused
+// by every reader: ID::Parse, c4_id_parse, and a c4m line (a fragment's
+// base or an entry's C4 ID field). Core refuses both since 1.0.28 (S103).
+// libc4 refused both before this; the out-of-range message said "invalid
+// base58", which the text is not.
+// =============================================================
+
+namespace {
+// The 88 base58 digits of n (n < 58^88), as ID::String writes them.
+std::string b58digits(std::vector<uint32_t> n) { // n: big-endian base-2^32 limbs
+    static const char *A = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    std::string out;
+    auto zero = [&] { for (auto l : n) if (l) return false; return true; };
+    while (!zero()) {
+        uint64_t rem = 0;
+        for (auto &l : n) {
+            uint64_t cur = (rem << 32) | l;
+            l = static_cast<uint32_t>(cur / 58);
+            rem = cur % 58;
+        }
+        out.insert(out.begin(), A[rem]);
+    }
+    out.insert(0, 88 - out.size(), '1');
+    return out;
+}
+// 2^512: limb 1 followed by sixteen zero limbs.
+std::string twoTo512() {
+    std::vector<uint32_t> n(17, 0);
+    n[0] = 1;
+    return "c4" + b58digits(n);
+}
+} // namespace
+
+TEST_CASE("S103: the largest digest (2^512 - 1) parses and round-trips", "[c4][id][s103]") {
+    std::vector<uint32_t> n(16, 0xFFFFFFFFu);
+    const std::string max = "c4" + b58digits(n);
+    REQUIRE(max == "c467rpwLCuS5DGA8KGZXKsVQ7dnPb9goRLoKfgGbLfQg9WoLUgNY77E2jT11fem3coV9nAkguBACzrU1iyZM4B8roQ");
+    REQUIRE(c4::ID::Parse(max).String() == max);
+}
+
+TEST_CASE("S103: a value of 2^512 or more is refused as out of range", "[c4][id][s103]") {
+    for (const std::string &text : {twoTo512(), "c4" + std::string(88, 'z')}) {
+        INFO(text);
+        REQUIRE(text.size() == 90);
+        REQUIRE_THROWS_WITH(c4::ID::Parse(text), "C4 ID out of range: its value is 2^512 or more");
+        c4_id_t *out = c4_id_new();
+        CHECK(c4_id_parse(text.data(), text.size(), out) == C4_ERR_INVALID_ID);
+        c4_id_free(out);
+    }
+}
+
+TEST_CASE("S103: text not starting c4 is refused", "[c4][id][s103]") {
+    for (const char *prefix : {"x4", "C4", "c5", "4c", "c"}) {
+        std::string text = std::string(prefix) + std::string(90 - std::strlen(prefix), '1');
+        INFO(text);
+        REQUIRE_THROWS_WITH(c4::ID::Parse(text), "C4 ID must start with 'c4'");
+        c4_id_t *out = c4_id_new();
+        CHECK(c4_id_parse(text.data(), text.size(), out) == C4_ERR_INVALID_ID);
+        c4_id_free(out);
+    }
+}
+
+TEST_CASE("S103: a character outside base58 is refused as such", "[c4][id][s103]") {
+    std::string text = "c4" + std::string(88, '1');
+    text[50] = '0'; // not a base58 digit
+    REQUIRE_THROWS_WITH(c4::ID::Parse(text), "invalid base58 in C4 ID");
+}
+
+TEST_CASE("S103: a c4m refuses an out-of-range C4 ID as a base or an entry's ID", "[c4][id][s103][c4m]") {
+    const std::string big = twoTo512();
+    // As the first line: a fragment's base.
+    REQUIRE_THROWS(c4m::Manifest::Parse(big + "\n-rw-r--r-- 2026-01-02T03:04:00Z 2 a.txt -\n"));
+    // As an entry's C4 ID field.
+    try {
+        (void)c4m::Manifest::Parse("-rw-r--r-- 2026-01-02T03:04:00Z 2 a.txt " + big + "\n");
+        FAIL("an entry's out-of-range C4 ID was read");
+    } catch (const std::exception &e) {
+        CHECK(std::string(e.what()).find("out of range") != std::string::npos);
+    }
 }

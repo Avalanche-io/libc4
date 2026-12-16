@@ -15,7 +15,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace {
+namespace c4m::detail {
 
 // Read a line from stream. Rejects CR (0x0D) per spec.
 bool readLine(std::istream &in, std::string &line, int &line_num) {
@@ -32,6 +32,12 @@ bool readLine(std::istream &in, std::string &line, int &line_num) {
     }
     return true;
 }
+
+} // namespace c4m::detail
+
+namespace {
+
+using c4m::detail::readLine;
 
 // Check if a string is a bare C4 ID (exactly 90 chars, starts with "c4").
 bool isBareC4ID(const std::string &s) {

@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <fstream>
+#include <functional>
+#include <stdexcept>
 #include <iterator>
 #include <random>
 #include <sstream>
@@ -1526,4 +1528,52 @@ TEST_CASE("C4M: inline range data survives decode and encode", "[c4m][sequence]"
     patch.AddEntry(f);
     auto applied = c4m::ApplyPatch(decoded, patch);
     REQUIRE(applied.RangeData() == m.RangeData());
+}
+
+// ---- CR: c4m requires LF-only line endings ----
+//
+// A CRLF copy of a c4m (what a Windows checkout with autocrlf makes) is
+// refused by every reader, naming the line, as core's decoder refuses it
+// ("line 1: CR (0x0D) not allowed"). Through 1.0.27 Parse refused it and
+// DecodePatchChain stripped the CR and read it. The CRLF text is built here
+// from the shared chain-base vector, a whole tree and a fragment.
+
+namespace {
+std::string crlfOf(const std::string &name) {
+    std::ifstream f(std::string(C4M_TESTDATA_DIR) + "/chain-base-vector/" + name, std::ios::binary);
+    REQUIRE(f.is_open());
+    std::string lf((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    REQUIRE(lf.find('\r') == std::string::npos);
+    std::string out;
+    for (char c : lf) {
+        if (c == '\n')
+            out += '\r';
+        out += c;
+    }
+    return out;
+}
+
+void refusesCR(const std::function<void()> &fn) {
+    try {
+        fn();
+        FAIL_CHECK("a c4m holding CR was read");
+    } catch (const std::runtime_error &e) {
+        CHECK(std::string(e.what()).find("line 1: CR (0x0D) not allowed") != std::string::npos);
+    }
+}
+} // namespace
+
+TEST_CASE("CR: a CRLF c4m is refused by Parse and DecodePatchChain", "[c4m][cr]") {
+    for (const char *name : {"base.c4m", "d1.c4m", "chain2.c4m"}) {
+        INFO(name);
+        const std::string text = crlfOf(name);
+        refusesCR([&] { (void)c4m::Manifest::Parse(text); });
+        refusesCR([&] { (void)c4m::DecodePatchChain(std::string_view(text)); });
+        std::istringstream in(text);
+        refusesCR([&] { (void)c4m::DecodePatchChain(in); });
+    }
+    // A CR inside a line, not only at its end.
+    const std::string mid = "-rw-r--r-- 2026-01-02T03:04:00Z 2 a\r.txt -\n";
+    refusesCR([&] { (void)c4m::Manifest::Parse(mid); });
+    refusesCR([&] { (void)c4m::DecodePatchChain(std::string_view(mid)); });
 }

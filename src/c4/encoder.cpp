@@ -209,9 +209,17 @@ ID ID::Parse(std::string_view str) {
     }
     ID id;
     auto payload = str.substr(2);
+    for (char ch : payload) {
+        auto c = static_cast<unsigned char>(ch);
+        if (c >= 128 || b58Reverse[c] == 255)
+            throw std::invalid_argument("invalid base58 in C4 ID");
+    }
+    // Every character is a base58 digit, so a failed decode is a value of
+    // 2^512 or more, which no SHA-512 digest has (the S103 rule, as core
+    // refuses it). It was refused before this too, as "invalid base58".
     if (!base58Decode(payload.data(), payload.size(),
                       id.digest_.data(), id.digest_.size())) {
-        throw std::invalid_argument("invalid base58 in C4 ID");
+        throw std::invalid_argument("C4 ID out of range: its value is 2^512 or more");
     }
     return id;
 }

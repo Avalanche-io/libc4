@@ -6,9 +6,16 @@
 
 #include "c4/c4m.hpp"
 
+#include <istream>
 #include <string>
 
 namespace c4m::detail {
+
+// Read one line (without its LF) and count it in line_num. A line holding a
+// CR (0x0D) throws std::runtime_error naming line_num: c4m requires LF-only
+// line endings, as core's decoder requires them. The one line reader, used
+// by Manifest::Parse and DecodePatchChain.
+bool readLine(std::istream &in, std::string &line, int &line_num);
 
 // Parse one entry from a full (indentation-included) line. indent_width is
 // detected from the first indented line and updated in place. A line that
