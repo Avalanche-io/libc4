@@ -15,6 +15,14 @@ add_executable(c4_id_test c4_id_test.cpp)
 target_link_libraries(c4_id_test PRIVATE c4 Catch2::Catch2WithMain)
 catch_discover_tests(c4_id_test)
 
+# The shared C4 ID parse vector (1.0.28): every case through ID::Parse and
+# c4_id_parse, each refusal naming its kind (testdata/id-parse-vector).
+add_executable(c4_id_parse_vector_test c4_id_parse_vector_test.cpp)
+target_link_libraries(c4_id_parse_vector_test PRIVATE c4 Catch2::Catch2WithMain)
+target_compile_definitions(c4_id_parse_vector_test PRIVATE
+    C4_ID_PARSE_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata/id-parse-vector")
+catch_discover_tests(c4_id_parse_vector_test)
+
 # C4M parser and encoder tests
 add_executable(c4m_test c4m_test.cpp)
 target_link_libraries(c4m_test PRIVATE c4 Catch2::Catch2WithMain)

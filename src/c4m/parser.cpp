@@ -33,36 +33,31 @@ bool readLine(std::istream &in, std::string &line, int &line_num) {
     return true;
 }
 
-} // namespace c4m::detail
-
-namespace {
-
-using c4m::detail::readLine;
-
-// Check if a string is a bare C4 ID (exactly 90 chars, starts with "c4").
 bool isBareC4ID(const std::string &s) {
     return s.size() == 90 && s[0] == 'c' && s[1] == '4';
 }
 
-// c4IDPattern for validation of each 90-char chunk.
-static const std::regex &c4IDPatternRe() {
-    static const std::regex re("^c4[1-9A-HJ-NP-Za-km-z]{88}$");
-    return re;
-}
-
-// Check if a line is an inline ID list (len > 90, multiple of 90, all valid C4 IDs).
 bool isInlineIDList(const std::string &s) {
     size_t n = s.size();
-    if (n <= 90 || n % 90 != 0 || s[0] != 'c' || s[1] != '4')
+    if (n <= 90 || n % 90 != 0)
         return false;
     for (size_t i = 0; i < n; i += 90) {
-        if (!std::regex_match(s.begin() + static_cast<long>(i),
-                              s.begin() + static_cast<long>(i + 90),
-                              c4IDPatternRe()))
+        try {
+            (void)c4::ID::Parse(std::string_view(s).substr(i, 90));
+        } catch (const std::invalid_argument &) {
             return false;
+        }
     }
     return true;
 }
+
+} // namespace c4m::detail
+
+namespace {
+
+using c4m::detail::isBareC4ID;
+using c4m::detail::isInlineIDList;
+using c4m::detail::readLine;
 
 // Parse a backslash-escaped name or target. Field-boundary escapes only:
 // \<space> -> space, \" -> ", \[ -> [, \] -> ]

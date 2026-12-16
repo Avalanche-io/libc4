@@ -349,7 +349,8 @@ TEST_CASE("Tree ID: two IDs equal to Sum", "[c4][tree]") {
 // by every reader: ID::Parse, c4_id_parse, and a c4m line (a fragment's
 // base or an entry's C4 ID field). Core refuses both since 1.0.28 (S103).
 // libc4 refused both before this; the out-of-range message said "invalid
-// base58", which the text is not.
+// base58", which the text is not. Each message now names its kind, as the
+// shared ID-parse vector requires (c4_id_parse_vector_test.cpp).
 // =============================================================
 
 namespace {
@@ -389,7 +390,7 @@ TEST_CASE("S103: a value of 2^512 or more is refused as out of range", "[c4][id]
     for (const std::string &text : {twoTo512(), "c4" + std::string(88, 'z')}) {
         INFO(text);
         REQUIRE(text.size() == 90);
-        REQUIRE_THROWS_WITH(c4::ID::Parse(text), "C4 ID out of range: its value is 2^512 or more");
+        REQUIRE_THROWS_WITH(c4::ID::Parse(text), "C4 ID range: its value is 2^512 or more, out of range");
         c4_id_t *out = c4_id_new();
         CHECK(c4_id_parse(text.data(), text.size(), out) == C4_ERR_INVALID_ID);
         c4_id_free(out);
@@ -400,7 +401,7 @@ TEST_CASE("S103: text not starting c4 is refused", "[c4][id][s103]") {
     for (const char *prefix : {"x4", "C4", "c5", "4c", "c"}) {
         std::string text = std::string(prefix) + std::string(90 - std::strlen(prefix), '1');
         INFO(text);
-        REQUIRE_THROWS_WITH(c4::ID::Parse(text), "C4 ID must start with 'c4'");
+        REQUIRE_THROWS_WITH(c4::ID::Parse(text), "C4 ID prefix: the text does not start with \"c4\"");
         c4_id_t *out = c4_id_new();
         CHECK(c4_id_parse(text.data(), text.size(), out) == C4_ERR_INVALID_ID);
         c4_id_free(out);
@@ -410,7 +411,7 @@ TEST_CASE("S103: text not starting c4 is refused", "[c4][id][s103]") {
 TEST_CASE("S103: a character outside base58 is refused as such", "[c4][id][s103]") {
     std::string text = "c4" + std::string(88, '1');
     text[50] = '0'; // not a base58 digit
-    REQUIRE_THROWS_WITH(c4::ID::Parse(text), "invalid base58 in C4 ID");
+    REQUIRE_THROWS_WITH(c4::ID::Parse(text), "C4 ID character 50: byte 0x30 is not a base-58 digit");
 }
 
 TEST_CASE("S103: a c4m refuses an out-of-range C4 ID as a base or an entry's ID", "[c4][id][s103][c4m]") {
@@ -424,4 +425,21 @@ TEST_CASE("S103: a c4m refuses an out-of-range C4 ID as a base or an entry's ID"
     } catch (const std::exception &e) {
         CHECK(std::string(e.what()).find("out of range") != std::string::npos);
     }
+}
+
+TEST_CASE("S103: an inline ID list holding a text that is not a C4 ID is not an ID list", "[c4][id][s103][c4m]") {
+    // Two IDs run together: a real one, then 2^512. Through 1.0.27 Parse
+    // matched each with a pattern that took any 88 base-58 digits, and
+    // DecodePatchChain checked only that each began "c4", so both kept the
+    // line as a folded range's ID list. Now each part must be a C4 ID, and
+    // a line that is not an ID list is read as an entry and refused.
+    const std::string real = c4::ID::Identify(std::string_view("a")).String();
+    const std::string entry = "-rw-r--r-- 2026-01-02T03:04:00Z 2 a.txt " + real + "\n";
+    const std::string bad = real + twoTo512() + "\n";
+    REQUIRE_THROWS(c4m::Manifest::Parse(entry + bad));
+    REQUIRE_THROWS(c4m::DecodePatchChain(std::string_view(entry + bad)));
+    // The same line with two real IDs is an ID list, kept as range data.
+    const std::string good = real + real + "\n";
+    REQUIRE(c4m::Manifest::Parse(entry + good).RangeData().size() == 1);
+    REQUIRE(c4m::DecodePatchChain(std::string_view(entry + good))[0].rangeData.size() == 1);
 }

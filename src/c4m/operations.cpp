@@ -493,23 +493,8 @@ std::string EncodePatch(const PatchResult &pr) {
 // DecodePatchChain
 // -----------------------------------------------------------------------
 
-// isBareC4ID: exactly 90 chars starting with "c4"
-static bool isBareC4ID(const std::string &s) {
-    return s.size() == 90 && s[0] == 'c' && s[1] == '4';
-}
-
-// isInlineIDList: length > 90, multiple of 90, starts with "c4"
-static bool isInlineIDList(const std::string &s) {
-    size_t n = s.size();
-    if (n <= 90 || n % 90 != 0 || s[0] != 'c' || s[1] != '4')
-        return false;
-    // Verify each 90-char chunk starts with "c4"
-    for (size_t i = 0; i < n; i += 90) {
-        if (s[i] != 'c' || s[i + 1] != '4')
-            return false;
-    }
-    return true;
-}
+using detail::isBareC4ID;
+using detail::isInlineIDList;
 
 std::vector<PatchSection> DecodePatchChain(std::istream &input) {
     std::vector<PatchSection> sections;

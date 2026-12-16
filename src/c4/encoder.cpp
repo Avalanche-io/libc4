@@ -200,26 +200,57 @@ std::string ID::String() const {
     return "c4" + encoded;
 }
 
+// Parse is strict, by the maintainer's ruling of 2026-12-16 ("a strict
+// parser that will reject anything that isn't a 64-bit encoded number with
+// the required c4 prefix and padding. Anything else is not a C4 ID."): the
+// text is exactly 90 bytes, "c4" then 88 base-58 digits, naming a number
+// below 2^512. Anything else throws std::invalid_argument naming the first
+// fault, checked in this order, as the shared ID-parse vector states:
+//   "C4 ID length: ..."         the text is not 90 bytes;
+//   "C4 ID prefix: ..."         it does not start with "c4";
+//   "C4 ID character N: ..."    byte N (0-based) is not a base-58 digit;
+//   "C4 ID range: ..."          the digits name 2^512 or more.
+// Through 1.0.27 the messages were "invalid C4 ID length", "C4 ID must start
+// with 'c4'" and "invalid base58 in C4 ID" for both of the last two.
 ID ID::Parse(std::string_view str) {
     if (str.size() != IDLen) {
-        throw std::invalid_argument("invalid C4 ID length");
+        throw std::invalid_argument("C4 ID length: " + std::to_string(str.size()) + " bytes, not " +
+                                    std::to_string(IDLen));
     }
     if (str[0] != 'c' || str[1] != '4') {
-        throw std::invalid_argument("C4 ID must start with 'c4'");
+        throw std::invalid_argument("C4 ID prefix: the text does not start with \"c4\"");
+    }
+    for (size_t i = 2; i < str.size(); i++) {
+        auto c = static_cast<unsigned char>(str[i]);
+        if (c >= 128 || b58Reverse[c] == 255) {
+            static const char hex[] = "0123456789abcdef";
+            std::string byte = "0x";
+            byte += hex[c >> 4];
+            byte += hex[c & 0xf];
+            throw std::invalid_argument("C4 ID character " + std::to_string(i) + ": byte " + byte +
+                                        " is not a base-58 digit");
+        }
+    }
+    // Range: the width is fixed, so a value of 2^512 or more is exactly a
+    // text above the largest C4 ID (64 bytes of 0xff), compared digit by
+    // digit in alphabet order, with no arithmetic (the maintainer's note:
+    // "c47... is impossible"). Text checks first, then decode.
+    static const char kLargest[] =
+        "c467rpwLCuS5DGA8KGZXKsVQ7dnPb9goRLoKfgGbLfQg9WoLUgNY77E2jT11fem3coV9nAkguBACzrU1iyZM4B8roQ";
+    for (size_t i = 2; i < IDLen; i++) {
+        const auto d = b58Reverse[static_cast<unsigned char>(str[i])];
+        const auto top = b58Reverse[static_cast<unsigned char>(kLargest[i])];
+        if (d < top)
+            break;
+        if (d > top)
+            throw std::invalid_argument("C4 ID range: its value is 2^512 or more, out of range");
     }
     ID id;
     auto payload = str.substr(2);
-    for (char ch : payload) {
-        auto c = static_cast<unsigned char>(ch);
-        if (c >= 128 || b58Reverse[c] == 255)
-            throw std::invalid_argument("invalid base58 in C4 ID");
-    }
-    // Every character is a base58 digit, so a failed decode is a value of
-    // 2^512 or more, which no SHA-512 digest has (the S103 rule, as core
-    // refuses it). It was refused before this too, as "invalid base58".
     if (!base58Decode(payload.data(), payload.size(),
                       id.digest_.data(), id.digest_.size())) {
-        throw std::invalid_argument("C4 ID out of range: its value is 2^512 or more");
+        // Unreachable: the text checks above admit only values below 2^512.
+        throw std::logic_error("C4 ID: a checked text failed to decode");
     }
     return id;
 }
