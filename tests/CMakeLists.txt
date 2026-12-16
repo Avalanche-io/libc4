@@ -206,3 +206,11 @@ target_link_libraries(c4m_merge_vector_test PRIVATE c4 Catch2::Catch2WithMain)
 target_compile_definitions(c4m_merge_vector_test PRIVATE
     C4M_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata")
 catch_discover_tests(c4m_merge_vector_test)
+
+# A patch section whose checkpoint names another state is refused by Parse,
+# ParseFile and ResolvePatchChain (the shared legacy-checkpoint vector).
+add_executable(c4m_patch_base_check_test c4m_patch_base_check_test.cpp)
+target_link_libraries(c4m_patch_base_check_test PRIVATE c4 Catch2::Catch2WithMain)
+target_compile_definitions(c4m_patch_base_check_test PRIVATE
+    C4M_LEGACY_CHECKPOINT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata/legacy-checkpoint")
+catch_discover_tests(c4m_patch_base_check_test)
