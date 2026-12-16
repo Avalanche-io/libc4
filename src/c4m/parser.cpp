@@ -585,9 +585,12 @@ Manifest Manifest::Parse(std::istream &stream) {
     // first section is the base's entries, and each section after a link is
     // applied as a patch. A link with no entries after it is an empty patch
     // and is refused, so a bare ID at the end of the input is an error (a
-    // c4m file never ends with its own ID, ruled 2026-11-08). As on core's
-    // 1.0.27 line the link is not verified against the state it follows.
-    // Through 1.0.26 this skipped every bare ID and concatenated the
+    // c4m file never ends with its own ID, ruled 2026-11-08). The link names
+    // the state the sections before it make, and one naming another state is
+    // refused, naming both C4 IDs, as core's Decode refuses it; through
+    // 1.0.27 it was not compared, so a patch made for one state was applied
+    // after another. Through 1.0.26 this skipped every bare ID and
+    // concatenated the
     // sections, so a chain read back with its removals still present and
     // its modified entries twice, silently.
     Manifest m;
@@ -645,6 +648,16 @@ Manifest Manifest::Parse(std::istream &stream) {
             } else {
                 flush(line_num);
                 patch_mode = true;
+                // Over an external base the state the sections make is
+                // unknown here, and a second section is refused below.
+                if (m.Base().IsNil()) {
+                    c4::ID made = m.ComputeC4ID();
+                    if (made != id)
+                        throw std::runtime_error("c4m: line " + std::to_string(line_num) +
+                                                 ": patch ID does not match prior content: it names " +
+                                                 id.String() + "; the sections before it make " +
+                                                 made.String());
+                }
             }
             first_line = false;
             continue;

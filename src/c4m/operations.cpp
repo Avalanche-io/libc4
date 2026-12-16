@@ -530,7 +530,15 @@ std::vector<PatchSection> DecodePatchChain(std::istream &input) {
                 // First bare ID: external base reference
                 current.baseID = id;
             } else if (current.entries.empty() && !sections.empty()) {
-                // Consecutive bare IDs: update base
+                // Consecutive bare IDs (the closing ID of one diff and the
+                // opening ID of the next) name one state; two that differ
+                // can't both name it, and the chain is refused, as core's
+                // DecodePatchChain refuses it.
+                if (!current.baseID.IsNil() && current.baseID != id)
+                    throw std::runtime_error("c4m: line " + std::to_string(line_num) +
+                                             ": patch ID does not match prior content: two bare C4 IDs in a row name " +
+                                             current.baseID.String() + " and " + id.String() +
+                                             ", two different states");
                 current.baseID = id;
             } else {
                 // Flush current section
@@ -579,8 +587,19 @@ Manifest ResolvePatchChain(const std::vector<PatchSection> &sections, int stopAt
     for (const auto &e : sections[0].entries)
         m.AddEntry(e);
 
-    // Apply subsequent patches
+    // Apply subsequent patches. Each section's opening bare C4 ID names the
+    // state the sections before it make; one naming another state is
+    // refused, naming both, as core's ResolvePatchChain refuses it. Through
+    // 1.0.27 it was not compared.
     for (int i = 1; i < limit; i++) {
+        const c4::ID &named = sections[static_cast<size_t>(i)].baseID;
+        if (!named.IsNil()) {
+            c4::ID made = m.ComputeC4ID();
+            if (made != named)
+                throw std::runtime_error("c4m: patch section " + std::to_string(i + 1) +
+                                         ": patch ID does not match prior content: it names " + named.String() +
+                                         "; the sections before it make " + made.String());
+        }
         Manifest patch;
         for (const auto &e : sections[static_cast<size_t>(i)].entries)
             patch.AddEntry(e);

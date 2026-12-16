@@ -99,7 +99,10 @@ class Manifest {
 public:
     Manifest() = default;
 
-    // Parse from string
+    // Parse from string. A chain is resolved: each patch section's opening
+    // bare C4 ID must name the state the sections before it make, or Parse
+    // throws std::runtime_error naming both C4 IDs, as for its other format
+    // errors.
     static Manifest Parse(std::string_view data);
 
     // Parse from file
@@ -295,13 +298,16 @@ std::map<std::string, const Entry *> EntryPaths(const std::vector<Entry> &entrie
 std::string EncodePatch(const PatchResult &pr);
 
 // DecodePatchChain parses c4m text into sections separated by bare C4 ID lines.
-// Each section keeps the inline ID lists written in it.
+// Each section keeps the inline ID lists written in it. Two bare C4 IDs in a
+// row that differ can't both name one state, and throw std::runtime_error.
 std::vector<PatchSection> DecodePatchChain(std::istream &input);
 std::vector<PatchSection> DecodePatchChain(std::string_view data);
 
 // ResolvePatchChain applies patches sequentially. stopAt=0 means all. The
 // result carries the ID list of every range it holds, from whichever
-// section carried it, and none for a range a patch removed.
+// section carried it, and none for a range a patch removed. A section whose
+// opening C4 ID names a state other than the one the sections before it
+// make throws std::runtime_error naming both, before anything is returned.
 Manifest ResolvePatchChain(const std::vector<PatchSection> &sections, int stopAt = 0);
 
 // Merge performs a three-way merge. Returns merged manifest and conflicts.
