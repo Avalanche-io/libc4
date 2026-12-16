@@ -21,16 +21,16 @@ jobs:
       - name: Install OpenSSL (macOS)
         if: runner.os == 'macOS'
         run: brew install openssl@3
-      # core's c4 at release/1.0.27, for c4m_core_chain_test: a changeset
+      # core's c4 at release/1.0.28, for c4m_core_chain_test: a changeset
       # libc4 writes, appended to a c4m core wrote, must read back in core.
-      # Pinned to c4 release/1.0.27 e00af03, so moving it is a deliberate bump.
+      # Pinned to c4 release/1.0.28 4c4dd4f, so moving it is a deliberate bump.
       - uses: actions/setup-go@v5
         with:
           go-version: stable
           cache: false
-      - run: go install github.com/Avalanche-io/c4/cmd/c4@e00af0318528e8a299ae933901a99d0d94848f58
+      - run: go install github.com/Avalanche-io/c4/cmd/c4@4c4dd4f693eba3d76327750727cffc56c83c3e47
         env:
-          GOBIN: ${{ runner.temp }}/core-1027
-      - run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DC4_CORE_BIN="${{ runner.temp }}/core-1027/c4"
+          GOBIN: ${{ runner.temp }}/core-1028
+      - run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DC4_CORE_BIN="${{ runner.temp }}/core-1028/c4"
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
