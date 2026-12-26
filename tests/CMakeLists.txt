@@ -242,6 +242,14 @@ add_executable(c4m_move_entry_test c4m_move_entry_test.cpp)
 target_link_libraries(c4m_move_entry_test PRIVATE c4 Catch2::Catch2WithMain)
 catch_discover_tests(c4m_move_entry_test)
 
+# A directory line a patch adds or changes states what the directory holds, or
+# the patch is refused (the shared changed-folder vector, from c4 core).
+add_executable(c4m_changed_folder_vector_test c4m_changed_folder_vector_test.cpp)
+target_link_libraries(c4m_changed_folder_vector_test PRIVATE c4 Catch2::Catch2WithMain)
+target_compile_definitions(c4m_changed_folder_vector_test PRIVATE
+    C4M_CHANGED_FOLDER_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata/changed-folder-vector")
+catch_discover_tests(c4m_changed_folder_vector_test)
+
 # A patch section whose checkpoint names another state is refused by Parse,
 # ParseFile and ResolvePatchChain (the shared legacy-checkpoint vector).
 add_executable(c4m_patch_base_check_test c4m_patch_base_check_test.cpp)

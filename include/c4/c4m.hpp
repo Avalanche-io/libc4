@@ -349,8 +349,18 @@ PatchResult PatchDiff(const Manifest &old_m, const Manifest &new_m);
 // directory the base carries by reference throws, naming the directory: its
 // changes are to a listing that is not here. So does one that restates a
 // directory whose children the base lists by another C4 ID with nothing
-// under it. Parse and ResolvePatchChain apply each section by these rules.
-// Through 1.0.28 both gave a directory whose line named other contents.
+// under it. Through 1.0.28 both gave a directory whose line named other
+// contents.
+//
+// A directory line the patch adds or changes, with children under it and a
+// C4 ID, must state the C4 ID of what the directory lists once the whole
+// patch is applied and, when its size is not null, the size its contents
+// give. One that doesn't throws, naming the directory, what its line states
+// and what was found; neither is ever derived again to fit. A line restated
+// byte for byte is not checked, nor is one with a null C4 ID. Through 1.0.28
+// such a patch was applied, and the wrong line kept.
+//
+// Parse and ResolvePatchChain apply each section by these rules.
 Manifest ApplyPatch(const Manifest &base, const Manifest &patch);
 
 // Diff compares two manifests and returns categorized results. A directory

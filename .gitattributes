@@ -18,4 +18,5 @@ tests/testdata/chain-base-vector/* -text
 tests/testdata/folder-time-vector/* -text
 tests/testdata/merge-vector/** -text
 tests/testdata/by-reference-vector/** -text
+tests/testdata/changed-folder-vector/** -text
 tests/testdata/legacy-checkpoint/* -text

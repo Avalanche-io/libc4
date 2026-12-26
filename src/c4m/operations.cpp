@@ -300,9 +300,13 @@ PatchResult PatchDiff(const Manifest &old_m, const Manifest &new_m) {
 // Patch tree for ApplyPatch
 // -----------------------------------------------------------------------
 
+// restated marks a directory a patch adds, or changes, with children under
+// it and a C4 ID on its line: its size and C4 ID are checked once the whole
+// patch is applied.
 struct PatchNode {
     Entry entry;
     std::map<std::string, PatchNode> children;
+    bool restated = false;
 };
 
 static PatchNode buildPatchTree(const Manifest &m) {
@@ -330,6 +334,16 @@ static PatchNode buildPatchTree(const Manifest &m) {
     return root;
 }
 
+// markRestated marks every directory in a grafted subtree that lists
+// children under a C4 ID.
+static void markRestated(PatchNode &node) {
+    if (!node.entry.IsDir() || node.children.empty())
+        return;
+    node.restated = !node.entry.id.IsNil();
+    for (auto &kv : node.children)
+        markRestated(kv.second);
+}
+
 // dir is the base node's full path, "" at the root.
 static void applyPatchTree(PatchNode &base, const PatchNode &patch, const std::string &dir) {
     for (const auto &kv : patch.children) {
@@ -340,7 +354,7 @@ static void applyPatchTree(PatchNode &base, const PatchNode &patch, const std::s
 
         if (b_it == base.children.end()) {
             // Addition: graft entire subtree
-            base.children[name] = p_node;
+            markRestated(base.children[name] = p_node);
             continue;
         }
 
@@ -381,6 +395,13 @@ static void applyPatchTree(PatchNode &base, const PatchNode &patch, const std::s
                                          ": the patch is refused; list the children that change");
         }
 
+        // A line restated byte for byte is context for what is listed under
+        // it, and stands as stated (the shared deepen vector). A changed one
+        // states new values, which are checked.
+        if (p_node.entry.IsDir() && !p_node.children.empty() && !p_node.entry.id.IsNil() &&
+            !entriesIdentical(old, p_node.entry))
+            b_node.restated = true;
+
         // Clobber: replace entry
         b_node.entry = p_node.entry;
 
@@ -390,13 +411,53 @@ static void applyPatchTree(PatchNode &base, const PatchNode &patch, const std::s
     }
 }
 
-static void flattenPatchTree(const PatchNode &node, int depth, std::vector<Entry> &result) {
+// restated takes the full path of each directory marked so; dir is node's own.
+static void flattenPatchTree(const PatchNode &node, int depth, const std::string &dir,
+                             std::vector<Entry> &result, std::vector<std::string> &restated) {
     for (const auto &kv : node.children) {
         Entry e = kv.second.entry;
         e.depth = depth;
         result.push_back(e);
+        if (kv.second.restated)
+            restated.push_back(dir + kv.first);
         if (kv.second.entry.IsDir())
-            flattenPatchTree(kv.second, depth + 1, result);
+            flattenPatchTree(kv.second, depth + 1, dir + kv.first, result, restated);
+    }
+}
+
+// checkRestated refuses a directory of m, one of the full paths in restated,
+// whose stated C4 ID is not that of its one-level listing in m, or whose
+// stated size (when not null) is not the one its contents in m give: its
+// children's sizes plus its listing's byte length, null when a child's is.
+// Nothing is derived again to make them fit: the line and what is listed
+// disagree about what the directory is, and the patch doesn't say which is
+// right. As the Go reference's checkRestated.
+static void checkRestated(const Manifest &m, const std::vector<std::string> &restated) {
+    if (restated.empty())
+        return;
+    const auto &entries = m.Entries();
+    const auto paths = EntryPaths(entries);
+    auto sizeText = [](int64_t n) { return n < 0 ? std::string("-") : std::to_string(n); };
+    for (const auto &path : restated) {
+        const Entry &dir = *paths.at(path);
+        Manifest listing, subtree;
+        Entry top = dir;
+        top.size = NullSize;
+        subtree.AddEntry(top);
+        for (auto i = static_cast<size_t>(&dir - entries.data()) + 1;
+             i < entries.size() && entries[i].depth > dir.depth; i++) {
+            subtree.AddEntry(entries[i]);
+            if (entries[i].depth == dir.depth + 1)
+                listing.AddEntry(entryAtDepth(entries[i], 0));
+        }
+        const c4::ID id = listing.ComputeC4ID();
+        subtree.Canonicalize(); // gives top the size its contents give
+        const int64_t size = subtree.Entries()[0].size;
+        if (id != dir.id || (dir.size >= 0 && size != dir.size))
+            throw std::runtime_error("c4m: invalid entry: the folder " + path + " states size " +
+                                     sizeText(dir.size) + " and C4 ID " + dir.id.String() +
+                                     "; what it holds after the patch gives size " + sizeText(size) + " and C4 ID " +
+                                     id.String() + ": its line is not the folder it lists, so the patch is refused");
     }
 }
 
@@ -419,12 +480,16 @@ Manifest ApplyPatch(const Manifest &base, const Manifest &patch) {
     applyPatchTree(base_tree, patch_tree, "");
 
     std::vector<Entry> entries;
-    flattenPatchTree(base_tree, 0, entries);
+    std::vector<std::string> restated;
+    flattenPatchTree(base_tree, 0, "", entries, restated);
 
     Manifest result;
     for (auto &e : entries)
         result.AddEntry(std::move(e));
     result.SortEntries();
+    // Through 1.0.28 a directory line the patch adds or changes was not
+    // checked, and a wrong one was applied.
+    checkRestated(result, restated);
     // The lists of the ranges the result holds, from either side, as Go's
     // ApplyPatch (c4 #159). Through 2026-11-16 every list of both sides was
     // kept, so a range the patch removed kept its list in the result.

@@ -9,6 +9,7 @@
 
 #include <sstream>
 #include <string>
+#include <vector>
 
 // Helper: create a file entry with common defaults.
 static c4m::Entry makeFile(const std::string &name, int64_t size,
@@ -30,6 +31,25 @@ static c4m::Entry makeDir(const std::string &name, int64_t ts = 1704067200) {
     e.size = 0;
     e.name = name;
     return e;
+}
+
+// Helper: a directory entry stating the size and C4 ID of what it holds,
+// given its files.
+static c4m::Entry makeDirOf(const std::string &name, const std::vector<c4m::Entry> &files) {
+    c4m::Manifest listing, tree;
+    auto dir = makeDir(name);
+    dir.size = c4m::NullSize;
+    tree.AddEntry(dir);
+    for (auto f : files) {
+        f.depth = 0;
+        listing.AddEntry(f);
+        f.depth = 1;
+        tree.AddEntry(f);
+    }
+    tree.Canonicalize(); // resolves the null size from the files
+    dir.size = tree.Entries()[0].size;
+    dir.id = listing.ComputeC4ID();
+    return dir;
 }
 
 // =============================================================
@@ -227,18 +247,15 @@ TEST_CASE("PatchDiff + ApplyPatch round-trip", "[c4m][ops]") {
 TEST_CASE("PatchDiff + ApplyPatch with directories", "[c4m][ops]") {
     c4m::Manifest old_m, new_m;
 
-    // In C4, directory C4IDs change when children change. Simulate this
-    // by giving the old and new dir entries different C4IDs.
-    auto old_dir = makeDir("src/");
-    old_dir.depth = 0;
-    old_dir.id = c4::ID::Identify("old-src-tree");
-
-    auto new_dir = makeDir("src/");
-    new_dir.depth = 0;
-    new_dir.id = c4::ID::Identify("new-src-tree");
-
     auto file1 = makeFile("main.cpp", 512);
     file1.depth = 1;
+    auto file2 = makeFile("util.cpp", 256);
+    file2.depth = 1;
+
+    // A directory's C4 ID changes when what it holds does, and ApplyPatch
+    // checks the line the patch states for it.
+    auto old_dir = makeDirOf("src/", {file1});
+    auto new_dir = makeDirOf("src/", {file1, file2});
 
     old_m.AddEntry(old_dir);
     old_m.AddEntry(file1);
@@ -246,8 +263,6 @@ TEST_CASE("PatchDiff + ApplyPatch with directories", "[c4m][ops]") {
 
     new_m.AddEntry(new_dir);
     new_m.AddEntry(file1);
-    auto file2 = makeFile("util.cpp", 256);
-    file2.depth = 1;
     new_m.AddEntry(file2);
     new_m.AddEntry(makeFile("readme.txt", 999));
 
