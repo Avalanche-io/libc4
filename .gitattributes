@@ -17,4 +17,5 @@ tests/testdata/core-1027-chain/* -text
 tests/testdata/chain-base-vector/* -text
 tests/testdata/folder-time-vector/* -text
 tests/testdata/merge-vector/** -text
+tests/testdata/by-reference-vector/** -text
 tests/testdata/legacy-checkpoint/* -text

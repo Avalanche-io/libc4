@@ -24,7 +24,7 @@ This library provides:
 - **C4 ID encoding** — base58 encoding with `c4` prefix (90 chars)
 - **Tree IDs** — compute a single ID for a set of IDs
 - **C4M format** — parse and generate `.c4m` files
-- **C4M operations** — diff and merge manifests
+- **C4M operations** — diff, patch, merge and filter manifests. Each refuses, naming the folder, when its answer depends on what a folder given as one line (its C4 ID, with nothing listed under it) holds.
 - **Dual API for C4 IDs** — C API (`c4.h`) for maximum portability, C++ API (`c4.hpp`) for ergonomics; the c4m API is C++ only (`c4m.hpp`)
 
 ## Building

@@ -213,11 +213,27 @@ public:
     const std::map<c4::ID, std::string> &RangeData() const { return range_data_; }
     void SetRangeData(const c4::ID &id, const std::string &list) { range_data_[id] = list; }
 
-    // Remove entry (and descendants if directory) from the manifest.
+    // Remove an entry, found by pointer identity, and everything under it. A
+    // directory left with nothing in it is stated as an empty directory; the
+    // size and C4 ID of any other directory above it are as they were: derive
+    // them again before using them. An entry that is not in the manifest is
+    // ignored. Through 1.0.28 a directory it emptied kept its C4 ID, which
+    // with nothing listed is how a c4m gives a whole directory as one line.
     void RemoveEntry(const Entry *e);
 
-    // Move entry to a new parent with a new name. If new_parent is nullptr
-    // the entry moves to root (depth 0). Updates descendant depths.
+    // Move an entry, and everything under it, to a new parent with a new name
+    // (a directory's ends in "/"; it is not added). If new_parent is nullptr
+    // the entry moves to the root. A directory left with nothing in it is
+    // stated as an empty directory; the size and C4 ID of every other
+    // directory it leaves or enters, and of those above them, are as they
+    // were: derive them again before using them. Throws std::runtime_error,
+    // the manifest unchanged, when new_parent is carried by reference (its
+    // line and C4 ID, nothing listed under it), naming it; when it is the
+    // entry or is under it; and when it already holds something else by that
+    // name, a file or a directory: remove that first to replace it. An entry
+    // or a new_parent that is not in the manifest leaves it as it was.
+    // Through 1.0.28 the entry's depth changed and its place did not, so it
+    // stayed in its directory or went into whichever one came before it.
     void MoveEntry(const Entry *e, const Entry *new_parent,
                    const std::string &new_name);
 
@@ -237,10 +253,19 @@ public:
     // what the result holds, an unchanged directory keeping its time and a
     // changed one taking the time of the call. Through 1.0.26 the matches
     // alone, with no directory above them.
+    //
+    // A name can be in any directory, so it throws std::runtime_error,
+    // naming one, when the c4m carries a directory by reference (its line
+    // and C4 ID, nothing listed under it): describe it in full first.
+    // Through 1.0.28 what such a directory holds was left out, silently.
     Manifest FilterByPath(const std::string &pattern) const;
 
     // The same, for the entries whose full path starts with prefix
-    // ("shots/" keeps shots/ and everything under it).
+    // ("shots/" keeps shots/ and everything under it). A directory carried
+    // by reference is kept as its line when prefix selects all of it; when
+    // prefix names something in it, FilterByPrefix throws as FilterByPath
+    // does. Through 1.0.28 the first came out as an empty directory, and the
+    // second gave nothing.
     Manifest FilterByPrefix(const std::string &prefix) const;
 
 private:
@@ -306,7 +331,12 @@ struct Conflict {
 // Operations — free functions matching Go reference
 // -----------------------------------------------------------------------
 
-// PatchDiff compares old and new manifests, producing a patch delta.
+// PatchDiff compares old and new manifests, producing a patch delta. A
+// directory either side carries by reference (its line and C4 ID, nothing
+// listed under it) is compared by its C4 ID: one C4 ID on both sides is the
+// same directory; with two, PatchDiff throws std::runtime_error naming it,
+// since what it holds is not here to compare. Through 1.0.28 it was taken
+// for empty, and the patch did not make the new state.
 PatchResult PatchDiff(const Manifest &old_m, const Manifest &new_m);
 
 // ApplyPatch applies patch entries to a base manifest. Identical with no
@@ -315,10 +345,24 @@ PatchResult PatchDiff(const Manifest &old_m, const Manifest &new_m);
 // otherwise replace; new path = addition. A patch that names its base (a
 // message fragment) is applied only to that base: given any other, it throws,
 // naming both C4 IDs, before anything is built. A fragment given as the
-// base throws, naming its base.
+// base throws, naming its base. A patch that lists something under a
+// directory the base carries by reference throws, naming the directory: its
+// changes are to a listing that is not here. So does one that restates a
+// directory whose children the base lists by another C4 ID with nothing
+// under it. Parse and ResolvePatchChain apply each section by these rules.
+// Through 1.0.28 both gave a directory whose line named other contents.
 Manifest ApplyPatch(const Manifest &base, const Manifest &patch);
 
-// Diff compares two manifests and returns categorized results.
+// Diff compares two manifests and returns categorized results. A directory
+// either side carries by reference is compared as PatchDiff compares it: one
+// C4 ID on both sides is the same directory, with no difference inside it;
+// with two, Diff throws std::runtime_error naming it.
+//
+// Entries are matched by full path; through 1.0.28 by bare name, so one of
+// two namesakes in different directories stood for both. Each part is the
+// set of entries in that category in tree order, each at its depth in its
+// own manifest, with none of the directories above it: a set of differences,
+// not a c4m to write. For a c4m of a change, use PatchDiff.
 DiffResult Diff(const Manifest &a, const Manifest &b);
 
 // EntryPaths builds a map from full path to entry pointer.
@@ -360,8 +404,17 @@ Manifest ResolvePatchChain(const std::vector<PatchSection> &sections, int stopAt
 // can hold: resolve every conflict before using it. A file whose C4 ID is
 // null is the same change as another only when their lines are identical.
 // Every directory the merge changes has the size and C4 ID derived from
-// what the result holds and the time of the merge; one it doesn't change,
-// and one carried by reference (no children listed), keep their lines.
+// what the result holds and the time of the merge; one unchanged from any
+// input (its derived C4 ID equals that input's) keeps that input's time. One
+// the merge leaves with nothing in it is an empty directory, size 0 with the
+// empty listing's C4 ID; through 1.0.28 it kept its old line.
+// A directory carried by reference (its line and C4 ID, nothing listed under
+// it) is listed from another input whose listing at the same path has that
+// C4 ID, unless a directory in that listing has a null C4 ID (what it holds
+// was never stated). Otherwise it keeps its line where the answer doesn't depend on
+// what it holds, and where it does, Merge throws std::runtime_error naming
+// the directory: it reads no store. Through 1.0.28 such a directory was taken
+// for an empty one and its files were left out.
 struct MergeResult {
     Manifest merged;
     std::vector<Conflict> conflicts;

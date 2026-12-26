@@ -229,6 +229,19 @@ target_compile_definitions(c4m_merge_vector_test PRIVATE
     C4M_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata")
 catch_discover_tests(c4m_merge_vector_test)
 
+# Merge and the filters on a directory given as one line (the shared
+# by-reference vector, from c4 core).
+add_executable(c4m_by_reference_vector_test c4m_by_reference_vector_test.cpp)
+target_link_libraries(c4m_by_reference_vector_test PRIVATE c4 Catch2::Catch2WithMain)
+target_compile_definitions(c4m_by_reference_vector_test PRIVATE
+    C4M_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata")
+catch_discover_tests(c4m_by_reference_vector_test)
+
+# MoveEntry and RemoveEntry, and Diff on namesakes in two directories.
+add_executable(c4m_move_entry_test c4m_move_entry_test.cpp)
+target_link_libraries(c4m_move_entry_test PRIVATE c4 Catch2::Catch2WithMain)
+catch_discover_tests(c4m_move_entry_test)
+
 # A patch section whose checkpoint names another state is refused by Parse,
 # ParseFile and ResolvePatchChain (the shared legacy-checkpoint vector).
 add_executable(c4m_patch_base_check_test c4m_patch_base_check_test.cpp)

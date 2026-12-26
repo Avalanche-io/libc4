@@ -8,11 +8,13 @@
 #include "range_data.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <ctime>
 #include <functional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -33,6 +35,19 @@ void detail::requireWhole(const Manifest &m, const char *what) {
     throw std::runtime_error(std::string("c4m: unresolved external base ") + m.Base().String() +
                              ": this c4m is a fragment (a patch over that base, not a whole tree), and " +
                              what + " reads a whole tree; make it whole first with ApplyPatch(base, fragment)");
+}
+
+// The C4 ID of an empty directory's listing, which is empty text.
+static const c4::ID &emptyListingID() {
+    static const c4::ID id = c4::ID::Identify(std::string_view(""));
+    return id;
+}
+
+bool detail::carriedByRef(const std::vector<Entry> &entries, const Entry &e) {
+    if (!e.IsDir() || e.id.IsNil() || e.id == emptyListingID())
+        return false;
+    const auto next = static_cast<size_t>(&e - entries.data()) + 1;
+    return next >= entries.size() || entries[next].depth <= e.depth;
 }
 
 // --------------------------------------------------------------------
@@ -278,53 +293,109 @@ void Manifest::AddEntry(Entry e) {
     invalidateIndex();
 }
 
+// indexIn is where e is in entries, by identity, or entries.size().
+static size_t indexIn(const std::vector<Entry> &entries, const Entry *e) {
+    size_t i = 0;
+    while (i < entries.size() && &entries[i] != e)
+        i++;
+    return i;
+}
+
+// blockEnd is one past the last entry under the one at index at.
+static size_t blockEnd(const std::vector<Entry> &entries, size_t at) {
+    size_t end = at + 1;
+    while (end < entries.size() && entries[end].depth > entries[at].depth)
+        end++;
+    return end;
+}
+
+// stateIfEmptied gives the directory at index at, which something was taken
+// out of, an empty directory's size and C4 ID when nothing is left in it.
+// One whose C4 ID is null keeps its line: it stated nothing to begin with.
+static void stateIfEmptied(std::vector<Entry> &entries, size_t at) {
+    Entry &dir = entries[at];
+    if (dir.id.IsNil() || blockEnd(entries, at) > at + 1)
+        return;
+    dir.size = 0;
+    dir.id = emptyListingID();
+}
+
 void Manifest::RemoveEntry(const Entry *e) {
     requireWhole(*this, "RemoveEntry");
-    if (!e)
+    const size_t at = indexIn(entries_, e);
+    if (at == entries_.size())
         return;
-    std::unordered_set<const Entry *> toRemove;
-    toRemove.insert(e);
-    if (e->IsDir()) {
-        for (const Entry *d : Descendants(e))
-            toRemove.insert(d);
-    }
-    std::vector<Entry> kept;
-    kept.reserve(entries_.size());
-    for (const auto &entry : entries_) {
-        if (toRemove.find(&entry) == toRemove.end())
-            kept.push_back(entry);
-    }
-    entries_ = std::move(kept);
+    const Entry *parent = Parent(e);
+    const size_t parent_at = parent ? indexIn(entries_, parent) : 0;
+    const auto first = entries_.begin();
+    entries_.erase(first + static_cast<std::ptrdiff_t>(at),
+                   first + static_cast<std::ptrdiff_t>(blockEnd(entries_, at)));
+    if (parent)
+        stateIfEmptied(entries_, parent_at); // ahead of e, so where it was
     invalidateIndex();
+}
+
+// sameName reports whether two names clash in one directory: a file f and a
+// directory f/ do.
+static bool sameName(std::string_view a, std::string_view b) {
+    if (!a.empty() && a.back() == '/')
+        a.remove_suffix(1);
+    if (!b.empty() && b.back() == '/')
+        b.remove_suffix(1);
+    return a == b;
 }
 
 void Manifest::MoveEntry(const Entry *e, const Entry *new_parent,
                           const std::string &new_name) {
     requireWhole(*this, "MoveEntry");
-    if (!e)
+    const size_t at = indexIn(entries_, e);
+    const size_t to = new_parent ? indexIn(entries_, new_parent) : 0;
+    if (at == entries_.size() || to == entries_.size())
         return;
-    int target_depth = new_parent ? new_parent->depth + 1 : 0;
-    int depth_delta = target_depth - e->depth;
-
-    std::vector<const Entry *> descs;
-    if (e->IsDir())
-        descs = Descendants(e);
-
-    for (auto &entry : entries_) {
-        if (&entry == e) {
-            entry.name = new_name;
-            entry.depth = target_depth;
-            break;
-        }
+    const size_t end = blockEnd(entries_, at);
+    if (new_parent) {
+        if (detail::carriedByRef(entries_, *new_parent))
+            throw std::runtime_error("c4m: unresolved external base: the folder " + EntryPath(new_parent) +
+                                     " is carried by reference (C4 ID " + new_parent->id.String() +
+                                     "): what it holds is needed to add to it; describe it in full first (c4 cat -r)");
+        if (to >= at && to < end)
+            throw std::runtime_error("c4m: " + EntryPath(e) + " can't be moved into itself");
     }
-    for (const Entry *d : descs) {
-        for (auto &entry : entries_) {
-            if (&entry == d) {
-                entry.depth += depth_delta;
-                break;
-            }
-        }
+    for (const Entry *x : new_parent ? Children(new_parent) : Root()) {
+        if (x != e && sameName(x->name, new_name))
+            throw std::runtime_error("c4m: " + EntryPath(e) + " can't be moved to " + EntryPath(x) +
+                                     ": that name is taken; remove what is there first");
     }
+
+    // Built beside entries_, which e, new_parent and new_name may point into.
+    const Entry *old_parent = Parent(e);
+    const int delta = (new_parent ? new_parent->depth + 1 : 0) - e->depth;
+    std::vector<Entry> moved;
+    moved.reserve(entries_.size());
+    auto place = [&] {
+        for (size_t i = at; i < end; i++) {
+            moved.push_back(entries_[i]);
+            moved.back().depth += delta;
+            if (i == at)
+                moved.back().name = new_name;
+        }
+    };
+    // Directly under its new parent's line; the sort puts it in order.
+    if (!new_parent)
+        place();
+    size_t old_parent_at = 0;
+    for (size_t i = 0; i < entries_.size(); i++) {
+        if (i >= at && i < end)
+            continue;
+        if (&entries_[i] == old_parent)
+            old_parent_at = moved.size();
+        moved.push_back(entries_[i]);
+        if (new_parent && i == to)
+            place();
+    }
+    if (old_parent)
+        stateIfEmptied(moved, old_parent_at);
+    entries_ = std::move(moved);
     invalidateIndex();
     SortEntries();
 }
@@ -379,8 +450,7 @@ void Manifest::Canonicalize() {
         // gave 0, an invented value ComputeC4ID then hashed (childless-dir
         // vector).
         if (kids.empty()) {
-            static const c4::ID empty_listing_id = c4::ID::Identify(std::string_view(""));
-            if (entry.size < 0 && entry.id == empty_listing_id)
+            if (entry.size < 0 && entry.id == emptyListingID())
                 entry.size = 0;
             continue;
         }
@@ -560,7 +630,7 @@ namespace detail {
 
 void deriveDirs(std::vector<Entry> &entries,
                 const std::vector<std::pair<size_t, c4::ID>> &dirs,
-                int64_t now)
+                const std::function<int64_t(size_t)> &changedTime)
 {
     // Deepest first, so each listing is read with its children's final
     // lines; a directory's time doesn't enter its own C4 ID, only its
@@ -600,7 +670,7 @@ void deriveDirs(std::vector<Entry> &entries,
         dir.id = listing.ComputeC4ID();
         dir.size = null_size ? -1 : size;
         if (dir.id != dirs[k].second)
-            dir.timestamp = now;
+            dir.timestamp = changedTime(i);
     }
 }
 
@@ -612,9 +682,9 @@ void deriveDirs(std::vector<Entry> &entries,
 //
 //   - a file, link or range keeps its line as stated, nulls included;
 //   - a directory keeps its mode; its size and C4 ID are derived from what
-//     the result holds, never copied. Its C4 ID is that of its listing (no
-//     directory in the result is carried by reference), so a directory
-//     left with nothing is size 0 with the empty listing's C4 ID;
+//     the result holds, never copied. Its C4 ID is that of its listing, so
+//     a directory left with nothing is size 0 with the empty listing's C4
+//     ID. One carried by reference is kept as the source's line, whole;
 //   - a directory whose derived C4 ID equals the source's for it is
 //     unchanged and keeps its stated time, a null one included; any other
 //     takes the time of the call, read once, in whole seconds. No time is
@@ -624,9 +694,14 @@ void deriveDirs(std::vector<Entry> &entries,
 // 1.0.26 the filters kept only the selected entries, at their depths, with
 // none of the directories above them, so the encoded c4m read back at
 // other paths: under a file, under no directory, or under another one.
+//
+// settled reports, for a directory carried by reference, that keep selects
+// all of what it holds or none of it, so its line answers for it. One that
+// isn't settled is refused, naming it.
 static std::vector<Entry> keepWithAncestors(
     const std::vector<Entry> &entries,
-    const std::function<bool(const std::string &, const Entry &)> &keep)
+    const std::function<bool(const std::string &, const Entry &)> &keep,
+    const std::function<bool(const std::string &)> &settled)
 {
     std::vector<std::string> paths(entries.size());
     std::unordered_set<std::string> present;
@@ -640,8 +715,13 @@ static std::vector<Entry> keepWithAncestors(
             p += s;
         p += e.name;
         paths[i] = p;
-        if (e.IsDir())
+        if (e.IsDir()) {
             stack.push_back(e.name);
+            if (detail::carriedByRef(entries, e) && !settled(p))
+                throw std::runtime_error("c4m: unresolved external base: the folder " + p +
+                                         " is carried by reference (C4 ID " + e.id.String() +
+                                         "): what it holds is needed to filter it; describe it in full (c4 cat -r)");
+        }
         if (!keep(p, e))
             continue;
         for (std::string q = p; !q.empty() && present.count(q) == 0;) {
@@ -661,11 +741,11 @@ static std::vector<Entry> keepWithAncestors(
     for (size_t i = 0; i < entries.size(); i++) {
         if (present.count(paths[i]) == 0)
             continue;
-        if (entries[i].IsDir())
+        if (entries[i].IsDir() && !detail::carriedByRef(entries, entries[i]))
             dirs.emplace_back(kept.size(), entries[i].id);
         kept.push_back(entries[i]);
     }
-    detail::deriveDirs(kept, dirs, now);
+    detail::deriveDirs(kept, dirs, [now](size_t) { return now; });
     return kept;
 }
 
@@ -675,7 +755,7 @@ Manifest Manifest::FilterByPath(const std::string &pattern) const {
     result.version_ = version_;
     result.entries_ = keepWithAncestors(entries_, [&](const std::string &, const Entry &e) {
         return globMatch(pattern, e.name);
-    });
+    }, [](const std::string &) { return false; }); // a bare name can be in any directory
     // The lists of the ranges kept and no other, as Go's FilterByPath (c4
     // #159). Through 2026-11-16 a filtered c4m carried no lists at all.
     detail::keepRangeData(result, {&range_data_});
@@ -688,6 +768,9 @@ Manifest Manifest::FilterByPrefix(const std::string &prefix) const {
     result.version_ = version_;
     result.entries_ = keepWithAncestors(entries_, [&](const std::string &p, const Entry &) {
         return p.compare(0, prefix.size(), prefix) == 0;
+    }, [&](const std::string &p) {
+        // All of p's paths start with prefix, or none of them can.
+        return p.compare(0, prefix.size(), prefix) == 0 || prefix.compare(0, p.size(), p) != 0;
     });
     // The lists of the ranges kept and no other, as Go's FilterByPrefix.
     detail::keepRangeData(result, {&range_data_});

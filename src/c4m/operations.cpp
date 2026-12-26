@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace c4m {
@@ -138,12 +139,48 @@ static std::vector<std::string> diffUnionNames(
     return files;
 }
 
-// diffTree recursively compares children at a given depth, emitting patch entries.
+// refuseByRefDiff throws the refusal of a comparison that meets a directory
+// carried by reference on one side or both, whose C4 IDs differ: what it
+// holds is not in the manifests, and taking it for empty would name every
+// file the other side holds there as added or removed. As the Go
+// reference's byRefDiff.
+[[noreturn]] static void refuseByRefDiff(const std::string &path, const Entry &old_entry, bool old_ref,
+                                         const Entry &new_entry, bool new_ref)
+{
+    const char *side = old_ref && new_ref ? "both" : old_ref ? "old" : "new";
+    throw std::runtime_error("c4m: unresolved external base: the folder " + path +
+                             " is carried by reference (C4 IDs " + old_entry.id.String() + ", old, and " +
+                             new_entry.id.String() + ", new; by reference on the " + side +
+                             " side): what it holds is needed to compare it; describe it in full (c4 cat -r)");
+}
+
+// sameByRef reports whether two lines for the directory at path are one
+// directory of which either side carries what it holds by reference: one C4
+// ID is the same directory, and nothing under it differs. With two it throws
+// (refuseByRefDiff). It is false where both sides list it.
+static bool sameByRef(const std::string &path,
+                      const std::vector<Entry> &old_entries, const Entry &old_entry,
+                      const std::vector<Entry> &new_entries, const Entry &new_entry)
+{
+    if (!old_entry.IsDir() || !new_entry.IsDir())
+        return false;
+    const bool old_ref = detail::carriedByRef(old_entries, old_entry);
+    const bool new_ref = detail::carriedByRef(new_entries, new_entry);
+    if (!old_ref && !new_ref)
+        return false;
+    if (old_entry.id != new_entry.id)
+        refuseByRefDiff(path, old_entry, old_ref, new_entry, new_ref);
+    return true;
+}
+
+// diffTree recursively compares children at a given depth, emitting patch
+// entries. dir is their directory's full path, "" at the root.
 static void diffTree(const std::vector<Entry> &old_entries,
                      const std::vector<Entry> &new_entries,
                      const std::vector<const Entry *> &old_children,
                      const std::vector<const Entry *> &new_children,
                      int depth,
+                     const std::string &dir,
                      std::vector<Entry> &result)
 {
     std::unordered_map<std::string, const Entry *> old_by_name;
@@ -175,6 +212,16 @@ static void diffTree(const std::vector<Entry> &old_entries,
             continue;
         }
 
+        // A directory carried by reference on either side: with one C4 ID on
+        // both it is the same directory, and only its line can differ; with
+        // two the diff is refused. Through 1.0.28 it was taken for empty.
+        const std::string path = dir + name;
+        if (sameByRef(path, old_entries, *old_entry, new_entries, *new_entry)) {
+            if (!entriesIdentical(*old_entry, *new_entry))
+                result.push_back(entryAtDepth(*new_entry, depth));
+            continue;
+        }
+
         // Both exist
         if (entriesIdentical(*old_entry, *new_entry)) {
             if (!old_entry->IsDir()) {
@@ -185,7 +232,7 @@ static void diffTree(const std::vector<Entry> &old_entries,
             auto old_kids = getDirectoryChildren(old_entries, old_entry);
             auto new_kids = getDirectoryChildren(new_entries, new_entry);
             std::vector<Entry> child_entries;
-            diffTree(old_entries, new_entries, old_kids, new_kids, depth + 1, child_entries);
+            diffTree(old_entries, new_entries, old_kids, new_kids, depth + 1, path, child_entries);
             if (child_entries.empty())
                 continue; // No child differences
             // Children differ: emit dir entry and child diffs
@@ -199,7 +246,7 @@ static void diffTree(const std::vector<Entry> &old_entries,
             result.push_back(entryAtDepth(*new_entry, depth));
             auto old_kids = getDirectoryChildren(old_entries, old_entry);
             auto new_kids = getDirectoryChildren(new_entries, new_entry);
-            diffTree(old_entries, new_entries, old_kids, new_kids, depth + 1, result);
+            diffTree(old_entries, new_entries, old_kids, new_kids, depth + 1, path, result);
         } else {
             // File modified or type changed: emit new entry (clobber)
             result.push_back(entryAtDepth(*new_entry, depth));
@@ -226,7 +273,7 @@ PatchResult PatchDiff(const Manifest &old_m, const Manifest &new_m) {
     }
 
     std::vector<Entry> entries;
-    diffTree(old_m.Entries(), new_m.Entries(), old_root, new_root, 0, entries);
+    diffTree(old_m.Entries(), new_m.Entries(), old_root, new_root, 0, "", entries);
 
     PatchResult pr;
     for (auto &e : entries)
@@ -283,7 +330,8 @@ static PatchNode buildPatchTree(const Manifest &m) {
     return root;
 }
 
-static void applyPatchTree(PatchNode &base, const PatchNode &patch) {
+// dir is the base node's full path, "" at the root.
+static void applyPatchTree(PatchNode &base, const PatchNode &patch, const std::string &dir) {
     for (const auto &kv : patch.children) {
         const auto &name = kv.first;
         const auto &p_node = kv.second;
@@ -310,12 +358,35 @@ static void applyPatchTree(PatchNode &base, const PatchNode &patch) {
             continue;
         }
 
+        const std::string path = dir + name;
+        const Entry &old = b_node.entry;
+        if (old.IsDir() && p_node.entry.IsDir()) {
+            // The patch's children are changes to all the directory holds, so
+            // where the base carries it by reference they can't be applied.
+            // Through 1.0.28 they were taken for all of it.
+            if (!p_node.children.empty() && b_node.children.empty() &&
+                !old.id.IsNil() && old.id != c4::ID::Identify(std::string_view("")))
+                throw std::runtime_error("c4m: unresolved external base: the folder " + path + " (C4 ID " +
+                                         old.id.String() + ") is carried by reference and the patch changes "
+                                         "something under it: what it holds is needed to apply the patch; "
+                                         "describe it in full (c4 cat -r)");
+            // The other way round: a line that names a directory by another
+            // C4 ID and lists nothing, over one the base lists. Kept, the
+            // children would sit under a line naming others.
+            if (p_node.children.empty() && !b_node.children.empty() &&
+                !old.id.IsNil() && !p_node.entry.id.IsNil() && p_node.entry.id != old.id)
+                throw std::runtime_error("c4m: invalid entry: the folder " + path + " is restated by the C4 ID " +
+                                         p_node.entry.id.String() + " with nothing listed under it, where the "
+                                         "state lists the children of " + old.id.String() +
+                                         ": the patch is refused; list the children that change");
+        }
+
         // Clobber: replace entry
         b_node.entry = p_node.entry;
 
         // For directories, recurse to apply child-level changes
         if (b_node.entry.IsDir() && p_node.entry.IsDir())
-            applyPatchTree(b_node, p_node);
+            applyPatchTree(b_node, p_node, path);
     }
 }
 
@@ -345,7 +416,7 @@ Manifest ApplyPatch(const Manifest &base, const Manifest &patch) {
     }
     PatchNode base_tree = buildPatchTree(base);
     PatchNode patch_tree = buildPatchTree(patch);
-    applyPatchTree(base_tree, patch_tree);
+    applyPatchTree(base_tree, patch_tree, "");
 
     std::vector<Entry> entries;
     flattenPatchTree(base_tree, 0, entries);
@@ -365,42 +436,61 @@ Manifest ApplyPatch(const Manifest &base, const Manifest &patch) {
 // Diff
 // -----------------------------------------------------------------------
 
-DiffResult Diff(const Manifest &a, const Manifest &b) {
-    detail::requireWhole(a, "Diff");
-    detail::requireWhole(b, "Diff");
-    // Build name maps
-    std::unordered_map<std::string, const Entry *> a_map, b_map;
-    for (const auto &e : a.Entries())
-        a_map[e.name] = &e;
-    for (const auto &e : b.Entries())
-        b_map[e.name] = &e;
+DiffResult Diff(const Manifest &a_in, const Manifest &b_in) {
+    detail::requireWhole(a_in, "Diff");
+    detail::requireWhole(b_in, "Diff");
+    // Sorted here, not in each part: a part has no directories above its
+    // entries, so a sort of it would take namesakes for siblings.
+    Manifest a = a_in.Copy(), b = b_in.Copy();
+    a.SortEntries();
+    b.SortEntries();
 
-    DiffResult result;
-
-    // Check entries in A
-    for (const auto &kv : a_map) {
-        auto b_it = b_map.find(kv.first);
-        if (b_it != b_map.end()) {
-            if (entriesEqual(*kv.second, *b_it->second))
-                result.same.AddEntry(*kv.second);
-            else
-                result.modified.AddEntry(*b_it->second);
-        } else {
-            result.removed.AddEntry(*kv.second);
+    // A directory carried by reference on either side: with one C4 ID on
+    // both it is the same directory, and nothing under it is compared; with
+    // two the diff is refused. Through 1.0.28 it was taken for empty.
+    const auto a_paths = EntryPaths(a.Entries());
+    const auto b_paths = EntryPaths(b.Entries());
+    std::set<const Entry *> skip;
+    for (const auto &kv : a_paths) {
+        auto it = b_paths.find(kv.first);
+        if (it == b_paths.end() || !sameByRef(kv.first, a.Entries(), *kv.second, b.Entries(), *it->second))
+            continue;
+        for (const auto *paths : {&a_paths, &b_paths}) {
+            for (auto p = paths->upper_bound(kv.first);
+                 p != paths->end() && p->first.compare(0, kv.first.size(), kv.first) == 0; ++p)
+                skip.insert(p->second);
         }
     }
 
-    // Check entries only in B (added)
-    for (const auto &kv : b_map) {
-        if (a_map.find(kv.first) == a_map.end())
-            result.added.AddEntry(*kv.second);
-    }
+    // Each entry of m not skipped, in order, with the other side's entry at
+    // its path (null where there is none).
+    auto each = [&skip](const std::map<std::string, const Entry *> &paths, const Manifest &m,
+                        const std::map<std::string, const Entry *> &other, auto &&visit) {
+        std::unordered_map<const Entry *, const Entry *> match;
+        for (const auto &kv : paths) {
+            auto it = other.find(kv.first);
+            match[kv.second] = it != other.end() ? it->second : nullptr;
+        }
+        for (const auto &e : m.Entries()) {
+            auto it = match.find(&e);
+            if (it != match.end() && skip.count(&e) == 0)
+                visit(e, it->second);
+        }
+    };
 
-    result.added.SortEntries();
-    result.removed.SortEntries();
-    result.modified.SortEntries();
-    result.same.SortEntries();
-
+    DiffResult result;
+    each(a_paths, a, b_paths, [&](const Entry &e, const Entry *in_b) {
+        if (!in_b)
+            result.removed.AddEntry(e);
+        else if (entriesEqual(e, *in_b))
+            result.same.AddEntry(e);
+    });
+    each(b_paths, b, a_paths, [&](const Entry &e, const Entry *in_a) {
+        if (!in_a)
+            result.added.AddEntry(e);
+        else if (!entriesEqual(*in_a, e))
+            result.modified.AddEntry(e);
+    });
     return result;
 }
 
@@ -815,30 +905,205 @@ static void reportKindClashes(const std::map<std::string, Entry> &merged,
     }
 }
 
+// listsChildren reports whether entries (in tree order) list anything under e,
+// one of them.
+static bool listsChildren(const std::vector<Entry> &entries, const Entry &e) {
+    const auto next = static_cast<size_t>(&e - entries.data()) + 1;
+    return next < entries.size() && entries[next].depth > e.depth;
+}
+
+// MergeInput is one of Merge's three inputs: its entries, read from the
+// caller's manifest until shareListings has to add to them, and those
+// entries by full path.
+struct MergeInput {
+    const std::vector<Entry> *entries;
+    std::vector<Entry> own;
+    std::map<std::string, const Entry *> paths;
+
+    explicit MergeInput(const Manifest &m) : entries(&m.Entries()), paths(EntryPaths(m.Entries())) {}
+    MergeInput(const MergeInput &) = delete;
+    MergeInput &operator=(const MergeInput &) = delete;
+
+    const Entry *at(const std::string &p) const {
+        auto it = paths.find(p);
+        return it != paths.end() ? it->second : nullptr;
+    }
+    bool byRef(const Entry *e) const { return e && detail::carriedByRef(*entries, *e); }
+};
+
+// childrenOf returns copies of the entries directly under e, one of entries.
+static std::vector<Entry> childrenOf(const std::vector<Entry> &entries, const Entry &e) {
+    std::vector<Entry> kids;
+    for (auto i = static_cast<size_t>(&e - entries.data()) + 1;
+         i < entries.size() && entries[i].depth > e.depth; i++)
+        if (entries[i].depth == e.depth + 1)
+            kids.push_back(entries[i]);
+    return kids;
+}
+
+// statesAll reports whether kids, one directory's children, name every
+// directory among them by a C4 ID. Where one is null, what that directory
+// holds was never stated, so two inputs with this listing can still differ
+// in it.
+static bool statesAll(const std::vector<Entry> &kids) {
+    return std::none_of(kids.begin(), kids.end(), [](const Entry &k) { return k.IsDir() && k.id.IsNil(); });
+}
+
+// listingID is the C4 ID of the listing that kids, one directory's children,
+// make.
+static c4::ID listingID(const std::vector<Entry> &kids) {
+    Manifest listing;
+    for (const auto &k : kids)
+        listing.AddEntry(entryAtDepth(k, 0));
+    return listing.ComputeC4ID();
+}
+
+// shareListings lists every directory one input carries by reference from
+// another that lists the directory at the same path: one C4 ID is one
+// listing. Each input's children there are tried in turn, and used only when
+// they are the listing that C4 ID names and state every directory among
+// them. The caller's manifests are not changed. As the Go reference's
+// shareListings.
+static void shareListings(const std::vector<MergeInput *> &inputs) {
+    for (bool shared = true; shared;) {
+        shared = false;
+        std::set<std::string> wanted; // the paths of the directories by reference
+        for (const auto *in : inputs)
+            for (const auto &kv : in->paths)
+                if (in->byRef(kv.second))
+                    wanted.insert(kv.first);
+
+        // Keyed by the C4 ID the children make, never by the one their
+        // directory's line states: it may be listed in part, or edited.
+        std::map<std::pair<std::string, c4::ID>, std::vector<Entry>> listed;
+        for (const auto &p : wanted) {
+            for (const auto *in : inputs) {
+                const Entry *e = in->at(p);
+                if (!e || !e->IsDir() || e->id.IsNil())
+                    continue;
+                auto kids = childrenOf(*in->entries, *e);
+                if (!kids.empty() && statesAll(kids))
+                    listed.emplace(std::make_pair(p, listingID(kids)), std::move(kids));
+            }
+        }
+
+        for (auto *in : inputs) {
+            std::map<const Entry *, const std::vector<Entry> *> add;
+            for (const auto &p : wanted) {
+                const Entry *e = in->at(p);
+                if (!in->byRef(e))
+                    continue;
+                auto it = listed.find({p, e->id});
+                if (it != listed.end())
+                    add[e] = &it->second;
+            }
+            if (add.empty())
+                continue;
+            std::vector<Entry> grown;
+            for (const auto &e : *in->entries) {
+                grown.push_back(e);
+                auto it = add.find(&e);
+                if (it != add.end())
+                    grown.insert(grown.end(), it->second->begin(), it->second->end());
+            }
+            in->own = std::move(grown);
+            in->entries = &in->own;
+            in->paths = EntryPaths(in->own);
+            shared = true;
+        }
+    }
+}
+
+// needsListing reports whether merging the directory at p needs the listing
+// of one that is carried by reference. shareListings has run, so no input
+// lists a directory that another carries by the same C4 ID. It does not
+// where:
+//   - only one side has the directory and the base doesn't: its line is kept;
+//   - the base doesn't have it, and both sides have the same directory by C4
+//     ID, which one of them lists: what it lists is the result;
+//   - every input that has it carries the same directory, by C4 ID: its line
+//     is kept, or it is gone where one side removed it;
+//   - the base and one side carry the same directory and the other side's is
+//     listed: that side's directory is the result, whole.
+// As the Go reference's needsListing.
+static bool needsListing(const std::string &p, const MergeInput &base, const MergeInput &local,
+                         const MergeInput &remote)
+{
+    const Entry *b = base.at(p);
+    const Entry *l = local.at(p);
+    const Entry *r = remote.at(p);
+    const bool b_ref = base.byRef(b), l_ref = local.byRef(l), r_ref = remote.byRef(r);
+    if (!b_ref && !l_ref && !r_ref)
+        return false;
+    if (!b && (!l || !r))
+        return false;
+    if ((!b || b_ref) && (!l || l_ref) && (!r || r_ref)) {
+        const Entry *first = b ? b : l ? l : r;
+        return (l && l->id != first->id) || (r && r->id != first->id);
+    }
+    if (!b) { // one side lists it, the other carries it by reference
+        const MergeInput &lists = l_ref ? remote : local;
+        const Entry &e = l_ref ? *r : *l;
+        return l->id != r->id || listingID(childrenOf(*lists.entries, e)) != e.id;
+    }
+    if (b_ref && l_ref && r)
+        return b->id != l->id;
+    if (b_ref && r_ref && l)
+        return b->id != r->id;
+    return true;
+}
+
+// carriedWhole reports whether the directory at p, which the merge result
+// lists nothing under, is what each input that has it says: nothing listed
+// under it there either, and one C4 ID throughout. (Where one of them is
+// null, what the directory holds was never stated, and its line is kept.)
+// As the Go reference's carriedWhole.
+static bool carriedWhole(const std::string &p, const std::vector<MergeInput *> &inputs) {
+    const Entry *first = nullptr;
+    bool same = true, null = false;
+    for (const auto *in : inputs) {
+        const Entry *e = in->at(p);
+        if (!e)
+            continue;
+        if (listsChildren(*in->entries, *e))
+            return false;
+        first = first ? first : e;
+        same = same && e->id == first->id;
+        null = null || e->id.IsNil();
+    }
+    return same || null;
+}
+
 MergeResult Merge(const Manifest &base, const Manifest &local, const Manifest &remote) {
     detail::requireWhole(base, "Merge");
     detail::requireWhole(local, "Merge");
     detail::requireWhole(remote, "Merge");
-    auto base_map = EntryPaths(base.Entries());
-    auto local_map = EntryPaths(local.Entries());
-    auto remote_map = EntryPaths(remote.Entries());
+    MergeInput base_in(base), local_in(local), remote_in(remote);
+    shareListings({&base_in, &local_in, &remote_in});
 
     // Collect all unique paths
     std::set<std::string> all_set;
-    for (const auto &kv : base_map) all_set.insert(kv.first);
-    for (const auto &kv : local_map) all_set.insert(kv.first);
-    for (const auto &kv : remote_map) all_set.insert(kv.first);
+    for (const auto *in : {&base_in, &local_in, &remote_in})
+        for (const auto &kv : in->paths) all_set.insert(kv.first);
+
+    // Merge reads no store, so where the answer depends on what a directory
+    // carried by reference holds it is refused, naming the first such
+    // directory. Through 1.0.28 it was taken for an empty one, and what it
+    // holds was left out.
+    for (const auto &p : all_set) {
+        if (needsListing(p, base_in, local_in, remote_in))
+            throw std::runtime_error("c4m: unresolved external base: the folder " + p +
+                                     " is carried by reference: what it holds is needed to merge it; "
+                                     "describe it in full (c4 cat -r)");
+    }
 
     std::map<std::string, Entry> merged;
     std::vector<Conflict> conflicts;
 
     for (const auto &p : all_set) {
-        auto b_it = base_map.find(p);
-        auto l_it = local_map.find(p);
-        auto r_it = remote_map.find(p);
-        const Entry *b = (b_it != base_map.end()) ? b_it->second : nullptr;
-        const Entry *l = (l_it != local_map.end()) ? l_it->second : nullptr;
-        const Entry *r = (r_it != remote_map.end()) ? r_it->second : nullptr;
+        const Entry *b = base_in.at(p);
+        const Entry *l = local_in.at(p);
+        const Entry *r = remote_in.at(p);
 
         // Only one side has it
         if (!b && l && !r) {
@@ -910,7 +1175,7 @@ MergeResult Merge(const Manifest &base, const Manifest &local, const Manifest &r
     // A file and a directory of one name, one from each side, are a
     // conflict too. Through 1.0.26 nothing was reported and the result
     // named both, which no directory can hold.
-    reportKindClashes(merged, conflicts, local_map, remote_map);
+    reportKindClashes(merged, conflicts, local_in.paths, remote_in.paths);
 
     // Ensure parent directories exist
     ensureDirs(merged);
@@ -919,23 +1184,40 @@ MergeResult Merge(const Manifest &base, const Manifest &local, const Manifest &r
     // byte order, in which a directory precedes everything under it and
     // those entries follow it together, as deriveDirs reads them.
     std::vector<Entry> entries;
+    std::vector<const std::string *> paths; // each entry's full path
     for (const auto &kv : merged) {
         Entry e = kv.second;
         e.name = pathEntryName(kv.first);
         e.depth = pathToDepth(kv.first);
         entries.push_back(std::move(e));
+        paths.push_back(&kv.first);
     }
 
-    // Every directory the merge changes has the size and C4 ID derived from
-    // what the result holds and the time of the merge; one it doesn't
-    // change, and one carried by reference (no children listed), keep their
-    // lines. Through 1.0.26 a merged directory kept one input's line.
+    // Every directory that lists children, or that the merge emptied, has the
+    // size and C4 ID derived from what the result holds. One whose derived C4
+    // ID equals the same directory's in an input is unchanged and keeps that
+    // input's time, a null one included: the line it was merged from first,
+    // then local, remote and base. Any other takes the time of the merge.
+    // One given with nothing listed by every input that has it (carried by
+    // reference) keeps its line. Through 1.0.26 a merged directory kept one
+    // input's line; through 1.0.28 one unchanged from an input other than
+    // the first took the merge's time, and one the merge emptied kept its
+    // line, C4 ID included, and so read as the directory it had been.
+    const std::vector<MergeInput *> inputs = {&local_in, &remote_in, &base_in};
     std::vector<std::pair<size_t, c4::ID>> dirs;
     for (size_t i = 0; i < entries.size(); i++) {
-        if (entries[i].IsDir() && i + 1 < entries.size() && entries[i + 1].depth > entries[i].depth)
+        if (entries[i].IsDir() && (listsChildren(entries, entries[i]) || !carriedWhole(*paths[i], inputs)))
             dirs.emplace_back(i, entries[i].id);
     }
-    detail::deriveDirs(entries, dirs, detail::mergeNow());
+    const int64_t now = detail::mergeNow();
+    detail::deriveDirs(entries, dirs, [&](size_t i) {
+        for (const auto *in : inputs) {
+            const Entry *e = in->at(*paths[i]);
+            if (e && e->id == entries[i].id)
+                return e->timestamp;
+        }
+        return now;
+    });
 
     MergeResult result;
     for (auto &e : entries)

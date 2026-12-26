@@ -7,7 +7,8 @@
 //
 // Through 1.0.26 Merge reported no file-and-directory clash, took two files
 // whose C4 IDs are null for the same change, and left a directory it changed
-// with one input's size and C4 ID.
+// with one input's size and C4 ID. Through 1.0.28 a directory unchanged from
+// the remote side took the time of the merge.
 
 #include <c4/c4m.hpp>
 
@@ -82,13 +83,14 @@ TEST_CASE("the merge vector has every case", "[c4m][merge]") {
             cases.push_back(d.path().filename().string());
     std::sort(cases.begin(), cases.end());
     CHECK(cases == std::vector<std::string>{"content", "flat-add", "folder-both-add", "kind-deep",
-                                            "kind-dir-file", "kind-file-dir", "nested", "null-id", "null-id-hardlink", "null-id-swapped"});
+                                            "kind-dir-file", "kind-file-dir", "nested", "null-id", "null-id-hardlink", "null-id-swapped",
+                                            "remote-holds-more"});
 }
 
 TEST_CASE("Merge gives core's merged.c4m and conflicts.txt, byte for byte", "[c4m][merge]") {
     PinnedClock pin;
     for (const char *name : {"content", "flat-add", "folder-both-add", "kind-deep",
-                             "kind-dir-file", "kind-file-dir", "nested"}) {
+                             "kind-dir-file", "kind-file-dir", "nested", "remote-holds-more"}) {
         DYNAMIC_SECTION(name) {
             auto d = vector_dir / name;
             auto r = Merge(Manifest(), Manifest::ParseFile(d / "local.c4m"),
